@@ -1,10 +1,14 @@
 # 珠事通后端
 
-本期仅开放教务事项“在读证明办理”。演示数据均为虚构。服务使用 FastAPI、单进程 Node PGlite 和 pgvector。server.py 是新版入口。工作目录内 app.py 是早期验证程序，使用独立数据和接口。
+[接口接入清单（Word）](docs/珠事通-接口接入清单（PRD适配版）.docx) · [OpenAPI 规范](openapi.json)
+
+当前版本提供 39 个接口和独立请求模块。首期用演示资料验证办事流程。学生端页面、正式通知维护、通用事项列表与活动详情仍待接入。
+
+本期仅开放教务事项“在读证明办理”。演示数据均为虚构。服务使用 FastAPI、单进程 Node PGlite 和 pgvector。server.py 是新版入口。
 
 ## 本机运行
 
-已验证 Python 3.14、Node.js 24。进入解压后的项目目录，在 PowerShell 运行以下命令。本机工作区已安装依赖，可直接执行最后一行。
+已验证 Python 3.14、Node.js 24。进入解压后的项目目录，在 PowerShell 运行以下命令。首次运行需先安装两组依赖。
 
 ```powershell
 python -m pip install --target .deps -r requirements.txt
@@ -29,7 +33,7 @@ python -X utf8 server.py
 ```powershell
 $env:ZST_DEMO = '0'
 $env:ZST_ADMIN_TOKEN = python -c "import secrets;print(secrets.token_hex(32))"
-python -X utf8 server.py
+Start-Process -FilePath python -ArgumentList '-X','utf8','server.py' -WindowStyle Hidden -PassThru
 ```
 
 在启动服务的同一 PowerShell 会话中可以先设置令牌并执行以下脚本，将人工核对过的材料转换为接口请求体。也可从本机密钥管理器向服务和维护终端注入同一令牌。请先把 example.json 复制到 private/guide.json，替换全部示例字段并设 demo 为 false。source.quote 应逐字保留原文，source.url 填校方原文链接。answers 仅录入原文明确支持的专项答复。日期格式为 YYYY-MM-DD，可选 effective、expires、deadline。默认按最近更新时间加 12 个月计算，遇更早截止日期提前失效。
@@ -61,7 +65,46 @@ POST /admin/rollback/{version} 重新发布仍有效的历史版本。POST /admi
 
 运行 python -X utf8 test_backend.py。测试使用临时数据库和本机模拟模型，覆盖正式空库、20 条口语问法、10 条越界问题、追问、生成审核、并发更新、回退与撤销持久化。本机 50 次串行搜索“在”的 P95 约 3.0 毫秒。演示样题与词表有重合，真实命中率待独立样本检验。
 
-当前入库流程接受维护人核对后的结构化 JSON。原件解析与 OCR、自动核对来源、多文件冲突裁决、BGE-M3 语义检索、独立 PostgreSQL 部署及真实 DeepSeek 调用待后续验证或开发。
+当前入库流程接受维护人核对后的结构化 JSON。扫描件 OCR、自动核对来源、多文件冲突裁决、BGE-M3 语义检索、独立 PostgreSQL 部署及真实 DeepSeek 调用待后续验证或开发。
 
 ## 原型接口补充
 GET /notices 与 GET /notices/{notice_id} 提供通知摘要与正文。GET /services 和 GET /services/hot 提供分类及首期推荐事项。GET /guides/enrollment 获取指南，GET /sources/enrollment 用 school、scope、version 核对同版来源。首页 quick_actions 可直接作为 POST /ask 的请求体，连续追问时附带最近响应中的 history，拒答也会返回该字段。演示通知仅在演示模式出现。
+
+
+## 新增的 21 个接口
+
+运行 python -X utf8 test_features.py 以独立内存库复测。openapi.json 共 39 个方法与路径组合。使用 python -X utf8 server.py 默认端口 8766。不要让多个进程同时使用同一个数据库目录。
+
+### 管理端
+启动前设置 ZST_ADMIN_TOKEN（至少 24 字符），在 Swagger 的 Authorize 中输入对应令牌。
+1. POST /admin/documents/upload 上传 file 表单文件，支持不超过 5 MB 的文本 PDF、DOCX、UTF-8 TXT。按 SHA-256 去重。GET /admin/documents 分页列出原件。
+2. POST /admin/documents/{id}/parse 同步解析。GET /admin/documents/{id}/status 返回状态、文本或错误。限 150 页 PDF、十万字符。扫描件需先转文字。
+3. POST /admin/documents/{id}/index 传 {"confirmed":true,"text":"人工核对后的完整文本"}，将分段和字组向量存为候选索引。学生问答仅使用人工整理且经 /admin/publish 发布的结构化指南。DELETE /admin/documents/{id} 永久删除原件和候选索引，已发布指南另行撤销。
+4. GET /admin/logs 显示最近 200 条维护操作。GET /admin/statistics 可选 start 和 end 日期，按北京时间汇总问答状态。GET /admin/unanswered 返回未命中意图分类。POST /feedback 传 {"message":"窗口位置有变化"}，GET /admin/feedback 查看反馈，避免提交个人信息。GET /admin/model/status 在配置密钥时请求模型目录并测量耗时。
+
+### 匿名会话
+首次 GET /profile 取得 session，客户端保管该随机凭据。以后使用 X-Session 请求头。丢失凭据后无法恢复旧数据。GET /profile 带凭据返回匿名标识。
+- POST /todos 传 {"title":"核对材料","deadline":"2027-01-01"}，GET /todos 按截止日期查看，PATCH /todos/{id} 传 {"done":true} 或 deadline。
+- POST /favorites 传 {"guide_id":"enrollment"}，GET /favorites 查看，DELETE /favorites/{id} 取消。
+- POST /ask 带 X-Session 时保存已命中指南的主题、摘要及版本，GET /history 查看，DELETE /history 清空。省略会话时仅统计分类与状态。个人列表支持 offset 和 limit。
+
+
+## PRD 接口适配
+运行 python -X utf8 test_adapter.py 可在独立内存库中测试请求模块。开发服务默认允许 localhost 和 127.0.0.1 的 5173、4173 端口。其他来源用 ZST_ORIGINS 设置，以逗号分隔。模块随服务通过 /client.mjs 提供，也可将其放进前端项目。
+
+```js
+import {createClient} from './client.mjs'
+const api = createClient('http://127.0.0.1:8766')
+const home = await api.request('/home')
+const search = await api.request('/search?q=' + encodeURIComponent('在'))
+const id = search.data?.groups[0]?.results[0]?.guide_id
+if (id === 'enrollment') {
+  const guide = await api.guide()
+  if (guide.data?.status === '有效') {
+    const checked = await api.checklist(guide.data, ['student_card'])
+    const answer = await api.ask('要带照片吗', {guide_id:id})
+  }
+}
+```
+
+运行 server.py 时按实际端口调整地址。模块返回 ok、status、data、error、offline，业务状态见 data.status。一个页面共用同一客户端。新对话调用 resetConversation()。匿名会话和材料键保存在当前浏览器。api.checklist(guide.data) 读取已选材料并联网核对版本。api.guide() 网络失败时可使用 24 小时内同一学校的有效指南缓存，离线状态须显示 notice。首次加载、页面资源和问答仍需网络。首页与日程使用相同会话，pending_count 为未完成总数，todo_count 为全部记录数，默认返回 50 条，后续用 /todos?offset=50 翻页。

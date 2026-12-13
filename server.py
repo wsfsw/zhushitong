@@ -15,10 +15,14 @@ import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Header
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 from typing import Annotated
 import review
+import features
 
 ITEM = "在读证明办理"
 GUIDE_ID = "enrollment"
@@ -116,7 +120,7 @@ def publish(db, scope, base, guide):
             raise HTTPException(422, "请核验生效日期、来源、字段及冲突")
         for key, value in facts(guide).items():
             index.append(dict(field=key, words=grams(key+value), vector=encode(key+value)))
-    row = db.query(action="publish", scope=scope, base=base, body=body,
+    row = db.query(action="publish", audit="发布指南" if guide else "撤销指南", scope=scope, base=base, body=body,
                    hash=digest, index=index, revoke=not guide)
     if row.get("conflict"):
         raise HTTPException(409, "基准版本变化或此版本已撤销")
@@ -146,6 +150,14 @@ async def lifespan(api):
 
 
 app = FastAPI(title="珠事通 · 在读证明", lifespan=lifespan)
+origins=os.getenv("ZST_ORIGINS","http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")
+app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in origins.split(",") if x.strip() and x.strip()!="*"],
+                   allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["X-Session","Content-Type","Authorization"])
+
+
+@app.get("/client.mjs",include_in_schema=False)
+def client_module():
+    return FileResponse(ROOT/"client.mjs",media_type="text/javascript")
 app.state.demo = os.getenv("ZST_DEMO", "1") == "1"
 app.state.path = os.getenv("ZST_DB") or ("demo-db" if app.state.demo else "campus-db")
 
@@ -321,19 +333,20 @@ def notice_detail(notice_id:str):
 
 
 @app.get("/home")
-def home():
+def home(x_session:str=Header(default="")):
     t = now()
     greeting = next(label for h,label in [(23,"夜深了"),(18,"晚上好"),(13,"下午好"),(11,"中午好"),(5,"早上好"),(0,"夜深了")] if t.hour>=h)
-    activities, todos, notices = [], [], []
+    owner=features.token_owner(app.state.db,x_session) if x_session else None
+    agenda=features.agenda(app.state.db,owner,app.state.demo)
+    todos=agenda["items"]
+    activities, notices = [], []
     if app.state.demo:
-        activities = [dict(title=name,time=f"{hour}:00",place="示例活动中心") for hour,name in
+        activities = [dict(id=f"activity-{hour}",title=name,time=f"{hour:02}:00",place="示例活动中心") for hour,name in
                       zip([9,11,14,16,19],["读书会","生涯讲座","社团交流","志愿培训","校园音乐会"])]
-        todos = [dict(title=name,deadline=t.date()+timedelta(days=i),urgent=i<=2) for i,name in
-                 zip([1,2,4],[ITEM,"确认选课","归还图书"])]
         notices = notice_list()
-        todos[0]["guide_id"]=GUIDE_ID
     return dict(demo=app.state.demo,greeting=greeting+("，陈同学" if app.state.demo else "，同学"),
                 weather="多云 22°" if app.state.demo else None,activities=activities,todos=todos,notices=notices,
+                pending_count=agenda["pending"],todo_count=agenda["total"],activity_count=len(activities),
                 categories=[dict(name=c,enabled=c=="教务") for c in CATEGORIES],
                 quick=QUICK,quick_actions=[dict(text=t,guide_id=GUIDE_ID if i<3 else None) for i,t in enumerate(QUICK)])
 
@@ -343,7 +356,8 @@ def search(q:str="",school:str=""):
     row,error = select(school)
     q=q.strip()
     matched = row and q and any(q in s for s in [ITEM,*row["body"]["aliases"],*row["body"]["keywords"]])
-    return dict(groups=[dict(name="事项",total=1,items=[ITEM])] if matched else [],
+    return dict(groups=[dict(name="事项",total=1,items=[ITEM],
+                results=[dict(id=GUIDE_ID,guide_id=GUIDE_ID,title=ITEM,scope=row["scope"],version=row["revision"])])] if matched else [],
                 suggest=[] if matched else SUGGEST,ask=not bool(matched),selection=error)
 
 
@@ -444,7 +458,15 @@ def model_answer(row,g,key):
 
 
 @app.post("/ask")
-def ask(q:Ask):
+def ask(q:Ask,request:Request):
+    token=request.headers.get("X-Session")
+    owner=features.token_owner(app.state.db,token) if token else None
+    result=answer(q)
+    features.track(app.state.db,result,owner,intent(q.text) or "其他")
+    return result
+
+
+def answer(q:Ask):
     if q.guide_id not in (None,GUIDE_ID):
         raise HTTPException(404,"事项不存在")
     text=re.sub(r"\s+","",q.text)
@@ -508,6 +530,8 @@ def ask(q:Ask):
         return dict(status=UNKNOWN,notice="指南已变化，请重新查询。")
     return result
 
+
+features.install(app,admin,guide)
 
 if __name__=="__main__":
     uvicorn.run(app,host="127.0.0.1",port=8766,access_log=False)
