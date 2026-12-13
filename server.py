@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 from typing import Annotated
 import review
 import features
+import retrieval
 
 ITEM = "在读证明办理"
 GUIDE_ID = "enrollment"
@@ -41,6 +42,8 @@ class Input(BaseModel):
 
 
 class Source(Input):
+    document_id: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+    evidence: dict[Text,Text] = Field(default_factory=dict,max_length=54)
     title: Text
     clause: Text
     published: date
@@ -110,6 +113,16 @@ def publish(db, scope, base, guide):
     digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
     index = []
     if guide:
+        if guide.source.document_id:
+            source=guide.source
+            record=features.document(db,source.document_id)
+            if record.get("encoder")!=retrieval.model_id:
+                raise HTTPException(409,"请先用当前模型构建原件索引")
+            if not source.evidence or source.evidence.keys()-facts(guide).keys():
+                raise HTTPException(422,"请按指南字段填写 source.evidence 原文摘录")
+            for field,quote in source.evidence.items():
+                if facts(guide)[field] not in quote:
+                    raise HTTPException(422,field+"的字段值须在对应摘录中逐字出现")
         updated, start, end = period(guide)
         if (guide.conflict or updated > now().date() or not start <= now().date() <= end
                 or {"材料","时间","地点","流程"} & guide.answers.keys()
@@ -178,7 +191,7 @@ def enabled():
 
 @app.get("/health")
 def health():
-    return dict(scopes=len(app.state.db.query(action="scopes")), demo=app.state.demo,
+    return dict(scopes=len(app.state.db.query(action="scopes")), demo=app.state.demo,encoder=retrieval.model_id,
                 model_enabled=enabled(), thresholds=[review.MIN_SCORE,review.ANSWER_SCORE])
 
 
@@ -441,6 +454,8 @@ def similarity(text):
 def model_answer(row,g,key):
     evidence={"来源":g.source.title+" "+g.source.clause,"事项":ITEM,"学院":row["scope"],
               "版本":row["revision"],"事实":{key:facts(g)[key]}}
+    if g.source.document_id:
+        evidence["来源"]+=" 原文："+g.source.evidence[key]
     deadline = monotonic()+12
     for retry in (False,True):
         remaining = deadline-monotonic()
@@ -492,6 +507,12 @@ def answer(q:Ask):
     if previous and previous.item==ITEM and (key or q.material) and len(text)<=22 and not score:
         score=100
     confidence = similarity("在读证明" if score>=60 else text)
+    if score<60 and retrieval.semantic and not category and len(text)>3:
+        query_vector=retrieval.vector(text)
+        similarity_score=sum(a*b for a,b in zip(query_vector,retrieval.vector(ITEM)))
+        confidence=max(confidence,similarity_score)
+        if confidence>=review.ANSWER_SCORE and "证明" in text:
+            score=60
     if confidence<review.MIN_SCORE:
         return refuse(q,"A",category)
     if score<60 or confidence<review.ANSWER_SCORE:
@@ -510,6 +531,15 @@ def answer(q:Ask):
     if not specific and re.search(r"邮寄|快递|英文|翻译|公章|盖章|护照|身份证明材料|户口本|委托书|线上|网上|预约|扫描件|复印件",text):
         result.update(status=UNKNOWN,answer="该细节缺少明确依据，请向主管窗口确认。")
         return result
+    if not key and not specific and g.source.document_id and not q.material:
+        hits=retrieval.search(app.state.db,g.source.document_id,text)
+        if hits:
+            matches=[field for field,quote in g.source.evidence.items() if quote in hits[0]["passage"]]
+            if len(matches)==1 and hits[0]["keyword_rank"] is not None:
+                key=matches[0]
+        if not key:
+            result.update(status=UNKNOWN,answer="无法确认对应条款，请说明想了解的材料、时间或地点。")
+            return result
     key=specific or key or ("材料" if q.material else "流程")
     if key not in facts(g) or UNKNOWN in facts(g)[key]:
         result.update(status=UNKNOWN,answer=f"指南未明确说明{key}要求，请先向主管窗口确认。")
@@ -521,6 +551,15 @@ def answer(q:Ask):
         result.update(status=UNKNOWN,answer="相关条款未命中，请向主管窗口确认。")
         return result
     result["evidence_fields"]=ranked
+    if g.source.document_id:
+        hits=retrieval.search(app.state.db,g.source.document_id,query)
+        quote=g.source.evidence.get(key)
+        hit=next((h for h in hits if quote and quote in h["passage"]),None)
+        if not hit:
+            result.update(status=UNKNOWN,answer="未命中已核对的原文，请向主管窗口确认。")
+            return result
+        result["citation"]=dict(document_id=g.source.document_id,page=hit["page"],
+                                chunk=hit["seq"],quote=quote,version=row["revision"])
     result["answer"]=facts(g)[key]
     if enabled():
         result["model"]=model_answer(row,g,key)

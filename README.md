@@ -2,7 +2,7 @@
 
 [接口接入清单（Word）](docs/珠事通-接口接入清单（PRD适配版）.docx) · [OpenAPI 规范](openapi.json)
 
-当前版本提供 39 个接口和独立请求模块。首期用演示资料验证办事流程。学生端页面、正式通知维护、通用事项列表与活动详情仍待接入。
+当前版本提供 40 个接口和独立请求模块。首期用演示资料验证办事流程。学生端页面、正式通知维护、通用事项列表与活动详情仍待接入。
 
 本期仅开放教务事项“在读证明办理”。演示数据均为虚构。服务使用 FastAPI、单进程 Node PGlite 和 pgvector。server.py 是新版入口。
 
@@ -13,6 +13,7 @@
 ```powershell
 python -m pip install --target .deps -r requirements.txt
 npm ci
+python download_model.py
 python -X utf8 server.py
 ```
 
@@ -65,21 +66,21 @@ POST /admin/rollback/{version} 重新发布仍有效的历史版本。POST /admi
 
 运行 python -X utf8 test_backend.py。测试使用临时数据库和本机模拟模型，覆盖正式空库、20 条口语问法、10 条越界问题、追问、生成审核、并发更新、回退与撤销持久化。本机 50 次串行搜索“在”的 P95 约 3.0 毫秒。演示样题与词表有重合，真实命中率待独立样本检验。
 
-当前入库流程接受维护人核对后的结构化 JSON。扫描件 OCR、自动核对来源、多文件冲突裁决、BGE-M3 语义检索、独立 PostgreSQL 部署及真实 DeepSeek 调用待后续验证或开发。
+当前入库流程接受维护人核对后的结构化 JSON。多文件冲突裁决、复杂表格版面重建及真实校内资料验收仍待完成。
 
 ## 原型接口补充
 GET /notices 与 GET /notices/{notice_id} 提供通知摘要与正文。GET /services 和 GET /services/hot 提供分类及首期推荐事项。GET /guides/enrollment 获取指南，GET /sources/enrollment 用 school、scope、version 核对同版来源。首页 quick_actions 可直接作为 POST /ask 的请求体，连续追问时附带最近响应中的 history，拒答也会返回该字段。演示通知仅在演示模式出现。
 
 
-## 新增的 21 个接口
+## 校内资源文件与个人服务
 
-运行 python -X utf8 test_features.py 以独立内存库复测。openapi.json 共 39 个方法与路径组合。使用 python -X utf8 server.py 默认端口 8766。不要让多个进程同时使用同一个数据库目录。
+运行 python -X utf8 test_features.py 以独立内存库复测。openapi.json 共 40 个方法与路径组合。使用 python -X utf8 server.py 默认端口 8766。不要让多个进程同时使用同一个数据库目录。
 
 ### 管理端
 启动前设置 ZST_ADMIN_TOKEN（至少 24 字符），在 Swagger 的 Authorize 中输入对应令牌。
-1. POST /admin/documents/upload 上传 file 表单文件，支持不超过 5 MB 的文本 PDF、DOCX、UTF-8 TXT。按 SHA-256 去重。GET /admin/documents 分页列出原件。
-2. POST /admin/documents/{id}/parse 同步解析。GET /admin/documents/{id}/status 返回状态、文本或错误。限 150 页 PDF、十万字符。扫描件需先转文字。
-3. POST /admin/documents/{id}/index 传 {"confirmed":true,"text":"人工核对后的完整文本"}，将分段和字组向量存为候选索引。学生问答仅使用人工整理且经 /admin/publish 发布的结构化指南。DELETE /admin/documents/{id} 永久删除原件和候选索引，已发布指南另行撤销。
+1. POST /admin/documents/upload 上传 file 表单文件，支持不超过 5 MB 的PDF、DOCX、UTF-8 TXT、PNG、JPEG。按 SHA-256 去重。GET /admin/documents 分页列出原件。
+2. POST /admin/documents/{id}/parse 同步解析。GET /admin/documents/{id}/status 返回状态、文本或错误。限 150 页 PDF、十万字符。无文本的扫描页和图片使用 RapidOCR。请核对日期、电话及例外条款。
+3. POST /admin/documents/{id}/index 传 {"confirmed":true,"text":"人工核对后的完整文本"}，保留原有分页符（JSON 中的 \f），分段建立中英文词项与向量索引。学生问答仅使用人工整理且经 /admin/publish 发布的结构化指南。DELETE /admin/documents/{id} 永久删除原件和候选索引，仍有未撤销版本引用时返回 409。
 4. GET /admin/logs 显示最近 200 条维护操作。GET /admin/statistics 可选 start 和 end 日期，按北京时间汇总问答状态。GET /admin/unanswered 返回未命中意图分类。POST /feedback 传 {"message":"窗口位置有变化"}，GET /admin/feedback 查看反馈，避免提交个人信息。GET /admin/model/status 在配置密钥时请求模型目录并测量耗时。
 
 ### 匿名会话
@@ -108,3 +109,13 @@ if (id === 'enrollment') {
 ```
 
 运行 server.py 时按实际端口调整地址。模块返回 ok、status、data、error、offline，业务状态见 data.status。一个页面共用同一客户端。新对话调用 resetConversation()。匿名会话和材料键保存在当前浏览器。api.checklist(guide.data) 读取已选材料并联网核对版本。api.guide() 网络失败时可使用 24 小时内同一学校的有效指南缓存，离线状态须显示 notice。首次加载、页面资源和问答仍需网络。首页与日程使用相同会话，pending_count 为未完成总数，todo_count 为全部记录数，默认返回 50 条，后续用 /todos?offset=50 翻页。
+
+## 用校内资源文件验证问答
+
+下载脚本从 Xenova/bge-m3 的固定版本下载约 587 MB 的量化权重及分词器，按 SHA-256 校验。模型保存在 models 目录。默认自动识别，设置 ZST_ENCODER=bge-m3 可指定语义模式。缺少模型时自动模式使用字组检索。切换编码器后对原件重新调用 index，核对 /health 的 encoder。原有未关联原件的指南仍使用结构化字段检索。
+
+1. 通过 upload、parse、status、index 完成人工核对。每页按非空行拆分，长行每块 480 字，重叠 40 字，每份最多 1000 块。已确认文本不可直接改写，更新时上传新版。文件名相同但内容不同会生成新编号。分块按内容和编码版本复用，向量由 ONNX Runtime 在 CPU 上计算。
+2. GET /admin/documents/{id}/search?q=去哪里办手续 可在发布前预览检索结果。Jieba 分词、PostgreSQL GIN 与 pgvector 各取前 20，按 RRF 合并取前 5。原件检索范围限当前文档。
+3. 在指南 source 中增加 document_id 和 evidence。若 location 为“示例楼一层”，可填 evidence 为 {"地点":"在读证明办理地点为示例楼一层。"}。source.quote 及每条摘录都须在核对后的单个片段中逐字出现。字段键包括材料、地点、时间、流程及 answers 中的键。材料名用顿号连接，步骤用空格、箭头、空格连接。请核对每个字段，未关联摘录的问题降级为待核验。
+4. 预览并发布后，POST /ask 只检索该生效版本绑定的原件。命中时 citation 返回页码（从 1 开始）、分块序号（从 0 开始）、原文、版本和文件编号。开启 DeepSeek 后会发送选中的公开摘录与字段。仅发布允许对外处理的公开信息。
+5. 运行 python -X utf8 test_rag.py 复现 OCR、混合检索、增量更新、错误发布拦截和版本回退。Windows 使用微软雅黑生成测试扫描页，其他平台需设置 ZST_TEST_FONT 指向中文字体。测试不调用付费接口。

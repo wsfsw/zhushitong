@@ -69,7 +69,7 @@ def exercise(c):
     print("documents passed")
     spec=c.get("/openapi.json").json()
     print(sum(len(m) for m in spec["paths"].values()))
-    assert sum(len(m) for m in spec["paths"].values())==39
+    assert sum(len(m) for m in spec["paths"].values())==40
     (server.ROOT/"openapi.json").write_text(json.dumps(spec,ensure_ascii=False,indent=2),encoding="utf8")
 
 

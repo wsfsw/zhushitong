@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 from database import encode
+import retrieval
 
 
 class Payload(BaseModel):
@@ -82,7 +83,10 @@ def page(store,kind,owner,offset,limit):
 
 
 def remove(store,kind,id,owner="",**kwargs):
-    if not store.query(op="remove",kind=kind,id=id,owner=owner,**kwargs):
+    removed=store.query(op="remove",kind=kind,id=id,owner=owner,**kwargs)
+    if removed==-1:
+        raise HTTPException(409,"仍有可用版本引用该原件，请保留原件")
+    if not removed:
         raise HTTPException(404,"记录不存在")
     return {"deleted":True}
 
@@ -151,8 +155,8 @@ def install(app,admin,guide):
     @ops.post("/documents/upload")
     def upload(request:Request,file:UploadFile):
         name=Path(file.filename or "").name
-        if Path(name).suffix.lower() not in (".pdf",".txt",".docx"):
-            raise HTTPException(415,"仅支持 PDF、DOCX 和 UTF-8 TXT")
+        if Path(name).suffix.lower() not in (".pdf",".txt",".docx",".png",".jpg",".jpeg"):
+            raise HTTPException(415,"支持 PDF、DOCX、UTF-8 TXT、PNG 和 JPEG")
         raw=file.file.read(5*1024*1024+1)
         if not raw or len(raw)>5*1024*1024:
             raise HTTPException(413,"请上传 1 字节至 5 MB 的文件")
@@ -178,10 +182,11 @@ def install(app,admin,guide):
         if not raw:
             raise HTTPException(404,"文件不存在")
         try:
-            text=extract(base64.b64decode(raw),Path(record["name"]).suffix.lower()).strip()
+            pages,scans=retrieval.pages(base64.b64decode(raw),Path(record["name"]).suffix.lower(),extract)
+            text="\f".join(pages).strip()
             if not text or len(text)>100000 or "\0" in text:
                 raise ValueError()
-            body={"status":"待核对","text":text}
+            body={"status":"待核对","text":text,"ocr_pages":scans,"pages":len(pages)}
         except Exception:
             body={"status":"解析失败","error":"请检查格式、加密或扫描件，或提供十万字以内的 UTF-8 文本。"}
         return flatten(store.query(op="patch",kind="document",id=id,body=body,audit="解析原件"))
@@ -195,9 +200,22 @@ def install(app,admin,guide):
         text=data.text
         if "\0" in text:
             raise HTTPException(422,"请移除空字符")
-        chunks=[{"text":text[i:i+480],"vec":encode(text[i:i+480])} for i in range(0,len(text),440) if i==0 or i+40<len(text)]
-        return public_meta(flatten(store.query(op="patch",kind="document",id=id,chunks=chunks,
-            body=dict(status="已建索引",count=len(chunks),text=text),audit="构建原件索引")))
+        if text.count("\f")!=record.get("pages",1)-1:
+            raise HTTPException(422,"核对时请保留分页符")
+        saved=retrieval.build(store,id,text)
+        if saved and saved.get("conflict"):
+            raise HTTPException(409,"已建索引的原件不可改写，请上传新版")
+        return public_meta(flatten(saved))
+
+    @ops.get("/documents/{id}/search")
+    def lookup(request:Request,id:str,q:str):
+        store=db(request)
+        record=document(store,id)
+        if record.get("encoder")!=retrieval.model_id:
+            raise HTTPException(409,"请使用当前模型重新建立索引")
+        if not q.strip() or len(q)>500:
+            raise HTTPException(422,"请输入 1 至 500 字的问题")
+        return retrieval.search(store,id,q)
 
     @ops.delete("/documents/{id}")
     def delete_document(request:Request,id:str):

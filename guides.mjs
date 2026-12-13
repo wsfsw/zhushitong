@@ -42,6 +42,14 @@ export async function guideQuery(tx, req) {
   }
   if (action !== 'publish') throw Error('Unknown action')
   if ((latest?.revision ?? 0) !== req.base) return {conflict:true}
+  const source=req.body.source
+  if(source?.document_id) {
+    const quotes=[source.quote,...Object.values(source.evidence)]
+    const missing=await tx.query(`SELECT 1 FROM unnest($2::text[]) AS e(quote)
+      WHERE NOT EXISTS(SELECT 1 FROM rag_chunks WHERE doc=$1 AND strpos(passage,e.quote)>0) LIMIT 1`,
+      [source.document_id,quotes])
+    if(missing.rows.length) return {conflict:true}
+  }
   if (latest?.fingerprint === req.hash) return latest
   const revision = req.base + 1
   if (req.revoke) {

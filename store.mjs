@@ -1,5 +1,6 @@
 import { initGuides, guideQuery } from './guides.mjs'
 import { initialize, records } from './records.mjs'
+import { initSearch, searchOp } from './retrieval.mjs'
 import { PGlite } from '@electric-sql/pglite'
 import { vector } from '@electric-sql/pglite/vector'
 import { createInterface } from 'node:readline'
@@ -13,12 +14,14 @@ await db.exec(`
   )`)
 await initGuides(db)
 await initialize(db)
+await initSearch(db)
 for await (const line of createInterface({input:process.stdin})) {
   try {
     const req = JSON.parse(line)
     const result = await db.transaction(async tx => {
       if (req.op || req.action) {
-        const value = req.op ? await records(tx,req) : await guideQuery(tx,req)
+        const value = ['known','index','retrieve'].includes(req.op) ? await searchOp(tx,req)
+          : req.op ? await records(tx,req) : await guideQuery(tx,req)
         if (req.audit && value && !value.conflict)
           await tx.query('INSERT INTO audit(operation,target) VALUES($1,$2)',[req.audit,req.id??req.scope])
         return value

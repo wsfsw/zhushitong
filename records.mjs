@@ -41,8 +41,11 @@ export async function records(tx, req) {
   if (op==='raw') return (await tx.query('SELECT content FROM originals WHERE id=$1',[id])).rows[0]?.content
   if (op==='clear') return (await tx.query('DELETE FROM records WHERE kind=$1 AND owner=$2',[kind,owner])).affectedRows
   if (op==='remove') {
+    if(kind==='document' && (await tx.query("SELECT 1 FROM guides WHERE NOT revoked AND body->'source'->>'document_id'=$1 LIMIT 1",[id])).rows.length)
+      return -1
     const removed=await tx.query('DELETE FROM records WHERE kind=$1 AND owner=$2 AND id=$3',keys)
     if(kind==='document') await tx.query('DELETE FROM originals WHERE id=$1',[id])
+    if(kind==='document') await tx.query('DELETE FROM rag_vectors v WHERE NOT EXISTS(SELECT 1 FROM rag_chunks c WHERE c.hash=v.hash)')
     return removed.affectedRows
   }
   if (op==='add') {
