@@ -1,0 +1,514 @@
+"""珠事通 P0。一个进程独占一个本地 PGlite 数据目录。"""
+import calendar
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+from time import monotonic
+
+from database import ROOT, Store, encode
+import httpx
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
+from typing import Annotated
+import review
+
+ITEM = "在读证明办理"
+GUIDE_ID = "enrollment"
+QUICK = ["在读证明怎么开","要带照片吗","多久能拿到","图书馆周六开门吗"]
+COMMON = "通用"
+UNKNOWN = "待核验"
+CATEGORIES = ["教务", "学工", "后勤", "图书馆", "财务与一卡通"]
+SUGGEST = ["在读证明", "开证明", "在校证明", "学籍证明"]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+Scope = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
+CN = timezone(timedelta(hours=8))
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Source(Input):
+    title: Text
+    clause: Text
+    published: date
+    url: HttpUrl
+    quote: Text
+
+
+class Material(Input):
+    name: Text
+    quantity: Text = UNKNOWN
+    form: Text = UNKNOWN
+    obtain: Text = UNKNOWN
+    required: bool | None = None
+
+
+class Guide(Input):
+    demo: bool
+    department: Text
+    aliases: list[Text] = Field(min_length=5, max_length=10)
+    keywords: list[Text] = Field(min_length=1, max_length=30)
+    materials: dict[Text, Material] = Field(min_length=1, max_length=40)
+    location: Text = UNKNOWN
+    hours: Text = UNKNOWN
+    steps: list[Text] = Field(min_length=1, max_length=30)
+    answers: dict[Text, Text] = Field(default_factory=dict, max_length=50)
+    source: Source
+    updated: date
+    effective: date | None = None
+    expires: date | None = None
+    deadline: date | None = None
+    contact: Text
+    conflict: bool = False
+
+
+class Revision(Input):
+    scope: Scope = COMMON
+    base: int = Field(ge=0)
+    confirmed: bool = False
+
+
+class Draft(Revision):
+    guide: Guide
+
+
+def now():
+    return datetime.now(CN)
+
+
+def period(g):
+    updated = max(g.updated, g.source.published)
+    end = g.expires or updated.replace(year=updated.year+1, day=min(
+        updated.day, calendar.monthrange(updated.year+1, updated.month)[1]))
+    return updated, max(g.source.published, g.effective or g.source.published), min(end, g.deadline or date.max)
+
+
+def facts(g):
+    return {"材料": "、".join(m.name for m in g.materials.values()),
+            "地点": g.location, "时间": g.hours, "流程": " → ".join(g.steps), **g.answers}
+
+
+def grams(text):
+    return sorted({text[i:i+2] for i in range(len(text)-1)})
+
+
+def publish(db, scope, base, guide):
+    body = guide.model_dump(mode="json") if guide else {}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    index = []
+    if guide:
+        updated, start, end = period(guide)
+        if (guide.conflict or updated > now().date() or not start <= now().date() <= end
+                or {"材料","时间","地点","流程"} & guide.answers.keys()
+                or UNKNOWN in (guide.source.title, guide.source.clause, guide.source.quote, guide.department, guide.contact)
+                or guide.source.url.username or guide.source.url.password
+                or (not guide.demo and (guide.source.url.host in {"example.org","example.com","example.net"}
+                    or "虚构演示" in guide.source.title or "模拟教务处" in guide.department))):
+            raise HTTPException(422, "请核验生效日期、来源、字段及冲突")
+        for key, value in facts(guide).items():
+            index.append(dict(field=key, words=grams(key+value), vector=encode(key+value)))
+    row = db.query(action="publish", scope=scope, base=base, body=body,
+                   hash=digest, index=index, revoke=not guide)
+    if row.get("conflict"):
+        raise HTTPException(409, "基准版本变化或此版本已撤销")
+    return row
+
+
+@asynccontextmanager
+async def lifespan(api):
+    db = Store(api.state.path)
+    try:
+        api.state.db = db
+        existing = db.query(action="scopes")
+        for scope in existing:
+            for entry in db.query(action="history",scope=scope):
+                previous = db.query(action="get",scope=scope,revision=entry["revision"])
+                if previous["body"] and previous["body"]["demo"] != api.state.demo:
+                    raise RuntimeError("数据库模式不符，请使用独立目录")
+                if previous["body"]:
+                    break
+        if api.state.demo and not existing:
+            sample = Guide.model_validate_json((ROOT/"example.json").read_text("utf-8-sig"))
+            sample.updated = sample.source.published = now().date()
+            publish(db, COMMON, 0, sample)
+        yield
+    finally:
+        db.close()
+
+
+app = FastAPI(title="珠事通 · 在读证明", lifespan=lifespan)
+app.state.demo = os.getenv("ZST_DEMO", "1") == "1"
+app.state.path = os.getenv("ZST_DB") or ("demo-db" if app.state.demo else "campus-db")
+
+
+@app.exception_handler(Exception)
+async def failure(request: Request, exc: Exception):
+    return JSONResponse({"detail":"服务暂不可用，请稍后再试。"}, status_code=503)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/docs")
+
+
+def enabled():
+    return os.getenv("ZST_LLM") == "1" and bool(os.getenv("DEEPSEEK_API_KEY") and os.getenv("DEEPSEEK_MODEL"))
+
+
+@app.get("/health")
+def health():
+    return dict(scopes=len(app.state.db.query(action="scopes")), demo=app.state.demo,
+                model_enabled=enabled(), thresholds=[review.MIN_SCORE,review.ANSWER_SCORE])
+
+
+def admin(auth: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
+    key = os.getenv("ZST_ADMIN_TOKEN", "")
+    if len(key)<24 or not auth or not secrets.compare_digest(key.encode(), auth.credentials.encode()):
+        raise HTTPException(401, "需要维护令牌")
+
+
+def get(scope, version=None):
+    return app.state.db.query(action="get",scope=scope,revision=version)
+
+
+@app.get("/admin/history", dependencies=[Depends(admin)])
+def history(scope: Scope = COMMON):
+    return app.state.db.query(action="history",scope=scope)
+
+
+@app.get("/admin/guide", dependencies=[Depends(admin)])
+def original(scope: Scope = COMMON, version: int | None = None):
+    return get(scope,version)
+
+
+@app.post("/admin/preview", dependencies=[Depends(admin)])
+def preview(d: Draft):
+    row = get(d.scope)
+    if (row["revision"] if row else 0) != d.base:
+        raise HTTPException(409, "请刷新版本")
+    old = row["body"] if row else {}
+    new = d.guide.model_dump(mode="json")
+    return {k:{"before":old.get(k),"after":v} for k,v in new.items() if old.get(k)!=v}
+
+
+@app.post("/admin/publish", dependencies=[Depends(admin)])
+def save(d: Draft):
+    if not d.confirmed or d.guide.demo != app.state.demo:
+        raise HTTPException(422,"请人工核对资料，并检查演示模式")
+    return publish(app.state.db,d.scope,d.base,d.guide)
+
+
+@app.post("/admin/withdraw", dependencies=[Depends(admin)])
+def withdraw(d: Revision):
+    if not d.confirmed or not d.base:
+        raise HTTPException(422,"需确认撤销范围内当前及历史版本")
+    return publish(app.state.db,d.scope,d.base,None)
+
+
+@app.post("/admin/rollback/{version}", dependencies=[Depends(admin)])
+def rollback(version:int,d: Revision):
+    row = get(d.scope,version)
+    if not d.confirmed or version<1 or not row or row["revoked"]:
+        raise HTTPException(409,"该版本无法恢复")
+    return publish(app.state.db,d.scope,d.base,Guide(**row["body"]))
+
+
+def select(school):
+    scopes = app.state.db.query(action="scopes")
+    if not school and any(s != COMMON for s in scopes):
+        return None, {"status":"请选择学院","options": scopes}
+    row = get(school if school in scopes else COMMON)
+    if not row or row["revoked"]:
+        return None, {"status":UNKNOWN,"notice":"暂无有效来源，请联系教务窗口。"}
+    return row, None
+
+
+def card(row):
+    g = Guide(**row["body"])
+    updated,start,end = period(g)
+    status = "有效"
+    if g.conflict or now().date()<start or UNKNOWN in (g.location,g.hours):
+        status = UNKNOWN
+    elif now().date()>end:
+        status = "已过期"
+    notice = "演示数据，仅用于测试。" if g.demo else ""
+    if status != "有效":
+        notice += f"先确认再前往。{g.contact}。以下为以往流程。"
+    return dict(item=ITEM,id=GUIDE_ID,source_id=GUIDE_ID,department=g.department,scope=row["scope"],version=row["revision"],
+                demo=g.demo,updated=updated,expires=end,status=status,notice=notice,contact=g.contact,duration=g.answers.get("时长",UNKNOWN),
+                sections=[
+                    {"title":"材料清单","content":{k:{**m.model_dump(),"required":m.required if m.required is not None else UNKNOWN} for k,m in g.materials.items()}},
+                    {"title":"办理地点与时间","content":[g.location,g.hours]},
+                    {"title":"办理流程","content":g.steps},
+                    {"title":"信息来源","content":g.source.model_dump(mode="json"),"updated":updated,
+                     "contact":g.contact,"statement":"内容整理自公开指南，最终以窗口答复为准"}])
+
+
+@app.get("/guide")
+def guide(school:str=""):
+    row, error = select(school)
+    return error or card(row)
+
+
+@app.get("/guides/{guide_id}")
+def guide_by_id(guide_id:str,school:str=""):
+    if guide_id!=GUIDE_ID:
+        raise HTTPException(404,"事项不存在")
+    return guide(school)
+
+
+@app.get("/sources/{source_id}")
+def source_detail(source_id:str,school:str="",version:int|None=None,scope:str|None=None):
+    info=guide_by_id(source_id,school)
+    if "sections" not in info:
+        return info
+    if (version is not None and version!=info["version"]) or (scope and scope!=info["scope"]):
+        raise HTTPException(409,"来源已变化，请刷新事项")
+    return {**info["sections"][3],**{k:info[k] for k in ("source_id","status","version","scope","demo","notice")}}
+
+
+@app.get("/services/hot")
+def hot(school:str=""):
+    info=guide(school)
+    if info.get("status")!="有效":
+        return {"items":[],"selection":info.get("options",[])}
+    return {"items":[dict(id=GUIDE_ID,name=ITEM,department=info["department"],
+                          duration=info["duration"],
+                          demo=info["demo"])]}
+
+
+@app.get("/services")
+def services(school:str=""):
+    descriptions=["证明办理与学籍事务","奖助学金与请假","宿舍与报修","图书借阅与续借","缴费与校园卡"]
+    categories=[dict(name=c,description=desc,enabled=i==0,guide_id=GUIDE_ID if i==0 else None)
+                for i,(c,desc) in enumerate(zip(CATEGORIES,descriptions))]
+    return dict(categories=categories,hot=hot(school)["items"])
+
+
+def announcements():
+    if not app.state.demo:
+        return []
+    entries=[
+        ("proof","在读证明办理提示","教务","请在教务分类中打开在读证明办理指南，出发前核对材料及窗口时间。"),
+        ("venue","活动场地调整","活动","读书会场地调整至示例活动中心，请在日程中查看活动时间。"),
+        ("library","图书馆开放安排","图书馆","请在到馆前查阅图书馆发布的开放时间公告。"),
+        ("courses","选课时间提醒","教务","请登录教务系统查看个人选课批次与时间。")]
+    return [dict(id=code,title=title,category=category,body=body,department="模拟校务中心",
+                 date=now().date(),demo=True,attachments=[],url=None,guide_id=GUIDE_ID if code=="proof" else None)
+            for code,title,category,body in entries]
+
+
+@app.get("/notices")
+def notice_list():
+    return [{k:v for k,v in n.items() if k!="body"} for n in announcements()]
+
+
+@app.get("/notices/{notice_id}")
+def notice_detail(notice_id:str):
+    for notice in announcements():
+        if notice["id"]==notice_id:
+            return notice
+    raise HTTPException(404,"通知不存在")
+
+
+@app.get("/home")
+def home():
+    t = now()
+    greeting = next(label for h,label in [(23,"夜深了"),(18,"晚上好"),(13,"下午好"),(11,"中午好"),(5,"早上好"),(0,"夜深了")] if t.hour>=h)
+    activities, todos, notices = [], [], []
+    if app.state.demo:
+        activities = [dict(title=name,time=f"{hour}:00",place="示例活动中心") for hour,name in
+                      zip([9,11,14,16,19],["读书会","生涯讲座","社团交流","志愿培训","校园音乐会"])]
+        todos = [dict(title=name,deadline=t.date()+timedelta(days=i),urgent=i<=2) for i,name in
+                 zip([1,2,4],[ITEM,"确认选课","归还图书"])]
+        notices = notice_list()
+        todos[0]["guide_id"]=GUIDE_ID
+    return dict(demo=app.state.demo,greeting=greeting+("，陈同学" if app.state.demo else "，同学"),
+                weather="多云 22°" if app.state.demo else None,activities=activities,todos=todos,notices=notices,
+                categories=[dict(name=c,enabled=c=="教务") for c in CATEGORIES],
+                quick=QUICK,quick_actions=[dict(text=t,guide_id=GUIDE_ID if i<3 else None) for i,t in enumerate(QUICK)])
+
+
+@app.get("/search")
+def search(q:str="",school:str=""):
+    row,error = select(school)
+    q=q.strip()
+    matched = row and q and any(q in s for s in [ITEM,*row["body"]["aliases"],*row["body"]["keywords"]])
+    return dict(groups=[dict(name="事项",total=1,items=[ITEM])] if matched else [],
+                suggest=[] if matched else SUGGEST,ask=not bool(matched),selection=error)
+
+
+class Checklist(Input):
+    school: str = ""
+    scope: Scope = COMMON
+    version: int = Field(gt=0)
+    done: list[Text] = Field(default_factory=list,max_length=40)
+
+
+@app.post("/changes")
+def changes(q:Checklist):
+    row,error = select(q.school)
+    if error:
+        return error
+    latest = card(row)
+    old = get(q.scope,q.version)
+    if row["scope"]!=q.scope or not old or old["revoked"] or latest["status"]!="有效":
+        return dict(status="请重新核验",guide=latest)
+    before,after = old["body"],row["body"]
+    states = {}
+    for key,m in after["materials"].items():
+        if key not in q.done or key not in before["materials"]:
+            states[key] = "待准备" if m["required"] else "可选" if m["required"] is False else UNKNOWN
+        elif before["materials"][key]!=m:
+            states[key] = "需要确认"
+        else:
+            states[key] = "已准备"
+    return dict(guide=latest,materials=states,removed=sorted(before["materials"].keys()-after["materials"].keys()),
+                changed={k:[before[k],after[k]] for k in ("location","hours","steps") if before[k]!=after[k]})
+
+
+class Turn(Input):
+    scope: Scope
+    version: int = Field(gt=0)
+    item: str = ITEM
+
+
+class Ask(Input):
+    guide_id: str | None = None
+    text: str = Field(min_length=1,max_length=500)
+    school: str = Field(default="",max_length=48)
+    history: list[Turn] = Field(default_factory=list,max_length=3)
+    material: str = Field(default="",max_length=80)
+
+
+REFUSALS = {
+    "A":"这个问题在现有公开指南里没有找到明确规定。为避免误导，我不做推测。你可以查看在读证明办理指南，或直接联系教务窗口。",
+    "B":"这涉及个人成绩或学籍信息，不在本助手的处理范围内，也无法查询办理进度。请到教务系统或窗口办理，这里只提供公开流程说明。",
+    "C":"这不是校内办事问题，我帮不上，建议使用通用搜索。"
+}
+
+
+def refuse(q,kind,category=None):
+    department=category or ("教务" if kind=="B" else "校内咨询")
+    contact=f"请联系{department}窗口，电话、地点和办公时间待核验。"
+    if category=="教务" or kind=="B":
+        row,_=select(q.school)
+        if row and card(row)["status"]=="有效":
+            contact=row["body"]["contact"]
+    return dict(status="拒答",code=kind,message=REFUSALS[kind],category=category,
+                contact=contact,history=q.history,demo=app.state.demo)
+
+
+def intent(text):
+    for key,pattern in [("照片","照片|相片|证件照"),("电子证件","电子学生证|电子版|电子证件"),
+                        ("费用","收费|费用|多少钱"),("代办","代办|代领"),("时长","多久|多长时间|几天|几分钟"),
+                        ("地点","地点|在哪|去哪|哪里|几楼|窗口"),("时间","时间|几点|周末|工作日"),
+                        ("材料","材料|带什么|需要什么|学生证"),("流程","步骤|流程|怎么办|怎么开")]:
+        if re.search(pattern,text):
+            return key
+    return None
+
+
+def similarity(text):
+    left, right = encode(text), encode("在读证明")
+    denominator = math.hypot(*left) * math.hypot(*right)
+    return sum(a*b for a,b in zip(left,right))/denominator if denominator else 0
+
+
+def model_answer(row,g,key):
+    evidence={"来源":g.source.title+" "+g.source.clause,"事项":ITEM,"学院":row["scope"],
+              "版本":row["revision"],"事实":{key:facts(g)[key]}}
+    deadline = monotonic()+12
+    for retry in (False,True):
+        remaining = deadline-monotonic()
+        if remaining<=0:
+            break
+        try:
+            result = review.generate(ITEM+"的"+key,evidence,retry,remaining)
+        except httpx.HTTPError:
+            return "网络异常，已使用模板"
+        except (ValueError,TypeError,KeyError,IndexError):
+            continue
+        if monotonic()<=deadline and review.verified(result,evidence):
+            return "审核通过"
+    return "审核未通过，已使用模板"
+
+
+@app.post("/ask")
+def ask(q:Ask):
+    if q.guide_id not in (None,GUIDE_ID):
+        raise HTTPException(404,"事项不存在")
+    text=re.sub(r"\s+","",q.text)
+    if re.search(r"成绩|学号|身份证(?!明)|进度|我的学籍(?!证明)|查学籍|手机号|[0-9]{6}|邮箱|@|绩点|审核通过了吗|到哪一步",text):
+        return refuse(q,"B")
+    if re.search(r"股票|天气|笑话|写诗|菜谱|世界杯|彩票|编程|旅游|做饭|汇率|写代码",text):
+        return refuse(q,"C")
+    category=next((c for c in CATEGORIES if c in text),None)
+    if re.search(r"图书馆|缓考|校园卡|奖学金|报修|学费|请假|宿舍|转专业|选课|借书|奖助|一卡通",text):
+        return refuse(q,"A",category)
+    row,error = select(q.school)
+    if error:
+        return error
+    g=Guide(**row["body"])
+    previous=q.history[-1] if q.history else None
+    key=intent(text)
+    direct="在读证明" in text
+    alias=any(a in text for a in g.aliases)
+    keyword=any(a in text for a in g.keywords)
+    score=100 if direct else 80 if alias else 60 if keyword else 30 if category=="教务" else 0
+    if text.rstrip("？?") in QUICK[:3] or (q.guide_id and key and not category):
+        score=100
+    if previous and previous.item==ITEM and (key or q.material) and len(text)<=22 and not score:
+        score=100
+    confidence = similarity("在读证明" if score>=60 else text)
+    if confidence<review.MIN_SCORE:
+        return refuse(q,"A",category)
+    if score<60 or confidence<review.ANSWER_SCORE:
+        return dict(status="请选择事项",options=[ITEM],confidence=confidence)
+    result=card(row)
+    turn=Turn(scope=row["scope"],version=row["revision"])
+    result.update(history=[*q.history[-2:],turn],score=score,confidence=confidence,model="模板")
+    if previous and previous!=turn:
+        result.update(status="请确认新版指南",notice="适用范围或版本已变，请先核对最新指南。")
+        return result
+    if result["status"]!="有效":
+        return result
+    if q.material and q.material not in g.materials:
+        return dict(status=UNKNOWN,notice="请重新选择材料。")
+    specific = next((field for field in g.answers if field in text),None)
+    if not specific and re.search(r"邮寄|快递|英文|翻译|公章|盖章|护照|身份证明材料|户口本|委托书|线上|网上|预约|扫描件|复印件",text):
+        result.update(status=UNKNOWN,answer="该细节缺少明确依据，请向主管窗口确认。")
+        return result
+    key=specific or key or ("材料" if q.material else "流程")
+    if key not in facts(g) or UNKNOWN in facts(g)[key]:
+        result.update(status=UNKNOWN,answer=f"指南未明确说明{key}要求，请先向主管窗口确认。")
+        return result
+    query=key+text
+    ranked=app.state.db.query(action="rank",scope=row["scope"],revision=row["revision"],
+                              words=grams(query),vector=encode(query))
+    if key not in ranked:
+        result.update(status=UNKNOWN,answer="相关条款未命中，请向主管窗口确认。")
+        return result
+    result["evidence_fields"]=ranked
+    result["answer"]=facts(g)[key]
+    if enabled():
+        result["model"]=model_answer(row,g,key)
+        if result["model"]=="审核通过":
+            result["notice"]+="内容由模型生成，事实以来源为准。"
+    if select(q.school)[0]!=row or card(row)["status"]!="有效":
+        return dict(status=UNKNOWN,notice="指南已变化，请重新查询。")
+    return result
+
+
+if __name__=="__main__":
+    uvicorn.run(app,host="127.0.0.1",port=8766,access_log=False)
+

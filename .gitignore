@@ -1,0 +1,11 @@
+.deps/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.env*
+data/
+*-db/
+private/
+*.log
+*results.json
