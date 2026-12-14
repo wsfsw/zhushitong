@@ -216,7 +216,7 @@ export const HOME = {
       deadlineText: '12/18 截止',
       place: '教务处 · 需学院签章',
       done: false,
-      urgent: true,
+      urgent: false,
     },
     {
       id: 'demo-4',

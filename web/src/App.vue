@@ -51,6 +51,11 @@ function toggleTodo(id) {
 function showProfileMessage() {
   showToast('本地演示版，相关功能暂未开放')
 }
+
+function formatNoticeDate(date) {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(date)
+  return match ? `${Number(match[2])} 月 ${Number(match[3])} 日` : date
+}
 </script>
 
 <template>
@@ -94,9 +99,8 @@ function showProfileMessage() {
               <span class="summary-count">{{ home.activity_count }}<small> 项</small></span>
               <template v-if="home.activities.length">
                 <span v-for="activity in home.activities.slice(0, 2)" :key="activity.id" class="summary-line">
-                  <span class="summary-time">{{ activity.time }}</span>
                   <span class="summary-title">{{ activity.title }}</span>
-                  <span class="summary-place">{{ activity.place }}</span>
+                  <span class="summary-time">{{ activity.time }}</span>
                 </span>
               </template>
               <span v-else class="summary-empty">近期暂无活动</span>
@@ -107,7 +111,7 @@ function showProfileMessage() {
               <template v-if="home.todos.length">
                 <button v-for="todo in home.todos.slice(0, 2)" :key="todo.id" class="summary-line todo-link" @click="openGuide(todo.guide_id)">
                   <span class="summary-task" :class="{ urgent: todo.urgent }">{{ todo.title }}</span>
-                  <span class="summary-deadline" :class="{ urgent: todo.urgent }">{{ todo.deadlineText || todo.deadline }}</span>
+                  <span class="summary-deadline">{{ todo.deadlineText || todo.deadline }}</span>
                 </button>
               </template>
               <span v-else class="summary-empty">今天没有待办，去日程看看这周安排</span>
@@ -117,20 +121,22 @@ function showProfileMessage() {
           <section class="notice-section">
             <div class="section-heading">
               <h2>校园通知</h2>
-              <span>最多 4 条</span>
+              <span>全部 ›</span>
             </div>
             <div class="notice-card">
               <button
-                v-for="notice in home.notices.slice(0, 4)"
+                v-for="notice in home.notices"
                 :key="notice.id"
                 class="notice-row"
                 @click="openNotice(notice.id)"
               >
                 <span class="notice-copy">
-                  <span class="notice-title">{{ notice.title }}</span>
-                  <span class="notice-meta">{{ notice.department }} · {{ notice.date }}</span>
+                  <span class="notice-title-line">
+                    <span class="notice-title">{{ notice.title }}</span>
+                    <span class="notice-category">{{ notice.category }}</span>
+                  </span>
+                  <span class="notice-meta">{{ notice.department }} · {{ formatNoticeDate(notice.date) }}</span>
                 </span>
-                <span class="notice-category">{{ notice.category }}</span>
               </button>
               <p v-if="!home.notices.length" class="notice-empty">暂无校园通知</p>
             </div>
@@ -328,41 +334,39 @@ function showProfileMessage() {
   flex-direction: column;
   align-items: stretch;
   padding: 14px 14px 12px;
-  border: 0;
+  border: 1px solid #e7edf5;
   border-radius: 19px;
   background: #fff;
-  box-shadow: 0 9px 22px rgba(42, 69, 108, .07);
+  box-shadow: 0 11px 26px rgba(42, 69, 108, .11);
   color: #314762;
   font: inherit;
   text-align: left;
 }
-.summary-heading { display: flex; justify-content: space-between; color: #647a98; font-size: 14px; }
-.summary-card > .summary-heading { width: 100%; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; }
+.summary-heading { display: flex; justify-content: space-between; color: #647a98; font-size: 15px; }
+.summary-card > .summary-heading { width: 100%; padding: 0; border: 0; background: transparent; font: inherit; font-size: 15px; text-align: left; }
 .summary-heading span { color: #315da7; font-size: 20px; line-height: 16px; }
 .summary-count { margin: 5px 0 3px; color: #315da7; font-size: 34px; line-height: 1; font-weight: 750; }
 .summary-count small { color: #7185a3; font-size: 13px; font-weight: 600; }
-.summary-line { display: flex; min-width: 0; gap: 4px; margin-top: 5px; color: #71829a; font-size: 10px; line-height: 1.25; white-space: nowrap; }
-.summary-title, .summary-place { overflow: hidden; text-overflow: ellipsis; }
-.summary-place { color: #8b98aa; }
-.todo-link { width: 100%; justify-content: space-between; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; }
+.summary-line { display: flex; min-width: 0; gap: 7px; margin-top: 5px; color: #71829a; font-size: 12px; line-height: 1.3; white-space: nowrap; }
+.summary-title { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .summary-time { flex: 0 0 auto; }
-.summary-task { overflow: hidden; color: #d34b3f; text-overflow: ellipsis; }
-.summary-task.urgent, .summary-deadline.urgent { color: #d9473f; }
+.todo-link { width: 100%; justify-content: space-between; padding: 0; border: 0; background: transparent; font: inherit; font-size: 12px; text-align: left; }
+.summary-task { min-width: 0; overflow: hidden; color: #71829a; text-overflow: ellipsis; }
+.summary-task.urgent { color: #d9473f; }
 .summary-deadline { flex: 0 0 auto; color: #8b98aa; }
 .summary-empty { margin-top: 8px; color: #8b98aa; font-size: 11px; line-height: 1.45; }
-.notice-section { margin-top: 19px; }
+.notice-section { margin-top: 21px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
 .section-heading h2 { margin: 0; color: #1d2c43; font-size: 17px; font-weight: 700; }
 .section-heading > span { color: #8492a7; font-size: 11px; }
-.notice-card { padding: 0 14px; border-radius: 18px; background: #fff; box-shadow: 0 8px 22px rgba(42, 69, 108, .06); }
+.notice-card { padding: 0 14px; border: 1px solid #e7edf5; border-radius: 20px; background: #fff; box-shadow: 0 10px 24px rgba(42, 69, 108, .09); }
 .notice-row {
   display: flex;
   width: 100%;
-  min-height: 53px;
+  min-height: 68px;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 8px 0;
+  padding: 11px 0;
   border: 0;
   border-bottom: 1px solid #e8edf4;
   background: transparent;
@@ -371,10 +375,11 @@ function showProfileMessage() {
   text-align: left;
 }
 .notice-row:last-child { border-bottom: 0; }
-.notice-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
-.notice-title { overflow: hidden; color: #293a52; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.notice-meta { overflow: hidden; color: #8a97aa; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.notice-category { flex: 0 0 auto; padding: 3px 8px; border-radius: 12px; background: #edf3fc; color: #426ba9; font-size: 10px; }
+.notice-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+.notice-title-line { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.notice-title { min-width: 0; overflow: hidden; color: #293a52; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.notice-meta { overflow: hidden; color: #8a97aa; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.notice-category { flex: 0 0 auto; padding: 4px 10px; border-radius: 14px; background: #eaf1fb; color: #315da7; font-size: 12px; }
 .notice-empty { margin: 0; padding: 18px 0; color: #8a97aa; font-size: 13px; text-align: center; }
 .placeholder-page { padding: 24px 16px; }
 .page-title { margin: 0 0 16px; color: #1d2c43; font-size: 22px; font-weight: 700; }
