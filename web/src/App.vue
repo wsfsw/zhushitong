@@ -1,6 +1,6 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { createClient } from './client.mjs'
+import { ref } from 'vue'
+import { HOME } from './demoData.mjs'
 import Splash from './Splash.vue'
 import Guide from './Guide.vue'
 import Chat from './Chat.vue'
@@ -8,20 +8,13 @@ import Search from './Search.vue'
 import Service from './Service.vue'
 import Notice from './Notice.vue'
 
-const api = createClient('http://127.0.0.1:8766')
 const tab = ref('home')
 const page = ref('tabs')
-const home = ref(null)
-const error = ref('')
+const home = HOME
 const splash = ref(true)
 const seed = ref('')
 const noticeId = ref('')
-
-onMounted(async () => {
-  const r = await api.request('/home')
-  if (r.ok) home.value = r.data
-  else error.value = r.error || '加载失败'
-})
+const searchQuery = ref('')
 
 function openGuide(id) {
   if (!id) return
@@ -45,16 +38,19 @@ function openNotice(id) {
     <Splash v-if="splash" @done="splash = false" />
 
     <Guide v-if="page === 'guide'" @close="page = 'tabs'" @ask="openChat('在读证明怎么开')" />
-    <Search v-if="page === 'search'" @close="page = 'tabs'" @open="openGuide" @ask="openChat" />
+    <Search
+      v-if="page === 'search'"
+      v-model="searchQuery"
+      @close="page = 'tabs'"
+      @open="openGuide"
+      @ask="openChat"
+    />
     <Notice v-if="page === 'notice'" :notice-id="noticeId" @close="page = 'tabs'" @open="openGuide" @ask="openChat" />
     <Chat v-show="page === 'tabs' && tab === 'agent'" :quick="home?.quick || []" :seed="seed" @seeded="seed = ''" @close="tab = 'home'" />
     <Service v-if="page === 'tabs' && tab === 'service'" @open="openGuide" />
 
-    <main v-if="page === 'tabs' && tab !== 'agent' && tab !== 'service'" class="page">
-      <p v-if="error" class="error-state">{{ error }}</p>
-
-      <template v-else-if="home">
-        <section v-if="tab === 'home'" class="home">
+    <main v-show="page === 'tabs' && tab !== 'agent' && tab !== 'service'" class="page">
+      <section v-if="tab === 'home'" class="home">
           <header class="home-hero">
             <button class="greeting" aria-label="打开我的" @click="tab = 'mine'">
               <span class="greeting-title">{{ home.greeting }}</span>
@@ -78,7 +74,9 @@ function openNotice(id) {
               <span class="summary-count">{{ home.activity_count }}<small> 项</small></span>
               <template v-if="home.activities.length">
                 <span v-for="activity in home.activities.slice(0, 2)" :key="activity.id" class="summary-line">
-                  <span class="summary-time">{{ activity.time }}</span>{{ activity.title }}
+                  <span class="summary-time">{{ activity.time }}</span>
+                  <span class="summary-title">{{ activity.title }}</span>
+                  <span class="summary-place">{{ activity.place }}</span>
                 </span>
               </template>
               <span v-else class="summary-empty">近期暂无活动</span>
@@ -151,9 +149,6 @@ function openNotice(id) {
             <div class="row"><span class="row-title">关于与数据说明</span><span class="row-meta">演示数据　›</span></div>
           </div>
         </section>
-      </template>
-
-      <p v-else class="loading-state">加载中…</p>
     </main>
 
     <van-tabbar v-if="page === 'tabs'" v-model="tab" class="app-tabbar" active-color="#315da7" inactive-color="#8895aa" fixed>
@@ -286,7 +281,9 @@ function openNotice(id) {
 .summary-heading span { color: #315da7; font-size: 20px; line-height: 16px; }
 .summary-count { margin: 5px 0 3px; color: #315da7; font-size: 34px; line-height: 1; font-weight: 750; }
 .summary-count small { color: #7185a3; font-size: 13px; font-weight: 600; }
-.summary-line { display: flex; min-width: 0; gap: 5px; margin-top: 5px; color: #71829a; font-size: 11px; line-height: 1.25; white-space: nowrap; }
+.summary-line { display: flex; min-width: 0; gap: 4px; margin-top: 5px; color: #71829a; font-size: 10px; line-height: 1.25; white-space: nowrap; }
+.summary-title, .summary-place { overflow: hidden; text-overflow: ellipsis; }
+.summary-place { color: #8b98aa; }
 .todo-link { width: 100%; justify-content: space-between; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; }
 .summary-time { flex: 0 0 auto; }
 .summary-task { overflow: hidden; color: #d34b3f; text-overflow: ellipsis; }
@@ -334,8 +331,6 @@ function openNotice(id) {
 .profile-card strong, .profile-card small { display: block; }
 .profile-card strong { color: #253850; font-size: 15px; }
 .profile-card small { margin-top: 3px; color: #8b98aa; font-size: 11px; }
-.error-state, .loading-state { padding: 40px 18px; color: #7e8da3; font-size: 14px; text-align: center; }
-.error-state { color: #c83d38; }
 .agent-avatar { display: flex; width: 24px; height: 20px; align-items: center; justify-content: center; gap: 4px; border: 1px solid #a9c5ec; border-radius: 10px; background: linear-gradient(145deg, #8cb8f5, #426fcb); box-shadow: 0 2px 4px rgba(49, 93, 167, .2); }
 .agent-avatar i { width: 3px; height: 6px; border-radius: 50%; background: #fff; }
 :deep(.app-tabbar) { left: 50%; width: min(100%, 430px); height: 66px; transform: translateX(-50%); border-top: 1px solid #e4e9f1; box-shadow: 0 -4px 16px rgba(31, 57, 91, .04); }
@@ -372,6 +367,6 @@ function openNotice(id) {
   .greeting-title { font-size: 21px; }
   .weather { padding-right: 8px; padding-left: 8px; }
   .summary-card { padding-right: 11px; padding-left: 11px; }
-  .summary-line { font-size: 10px; }
+  .summary-line { font-size: 9px; }
 }
 </style>

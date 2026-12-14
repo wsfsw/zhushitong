@@ -2,7 +2,7 @@
 
 [接口接入清单（Word）](docs/珠事通-接口接入清单（PRD适配版）.docx) · [OpenAPI 规范](openapi.json)
 
-当前版本提供 40 个接口和独立请求模块。首期用演示资料验证办事流程。学生端页面、正式通知维护、通用事项列表与活动详情仍待接入。
+当前版本提供 40 个接口和独立请求模块。学生端静态演示位于 [web/](./web/)，使用内置虚构资料，不请求后端接口，也不保存个人会话或清单。正式通知维护、通用事项列表与活动详情仍待接入。
 
 本期仅开放教务事项“在读证明办理”。演示数据均为虚构。服务使用 FastAPI、单进程 Node PGlite 和 pgvector。server.py 是新版入口。
 
@@ -19,7 +19,9 @@ python -X utf8 server.py
 
 浏览器打开 http://127.0.0.1:8766/docs 使用 Swagger 调试。离线时可直接访问 /openapi.json 和业务接口。Swagger 界面需要外部静态资源。按 Ctrl+C 停止。单个数据目录只启动一个服务。
 
-## 学生端联调
+## 后端 API 联调（不用于静态演示端）
+
+以下接口供后续业务接入和联调使用；`web/` 演示端不调用这些接口。
 
 - GET /home 提供同源的活动、待办、通知、快捷问题和分类。日程可复用活动列表。
 - GET /search?q=在 可查事项。GET /guide 返回四段指南及来源。多学院时传 school 选择适用范围。
@@ -91,7 +93,7 @@ GET /notices 与 GET /notices/{notice_id} 提供通知摘要与正文。GET /ser
 
 
 ## PRD 接口适配
-运行 python -X utf8 test_adapter.py 可在独立内存库中测试请求模块。开发服务默认允许 localhost 和 127.0.0.1 的 5173、4173 端口。其他来源用 ZST_ORIGINS 设置，以逗号分隔。模块随服务通过 /client.mjs 提供，也可将其放进前端项目。
+运行 python -X utf8 test_adapter.py 可在独立内存库中测试请求模块。此适配器供后续业务联调使用，不属于 `web/` 的离线静态演示端。开发服务默认允许 localhost 和 127.0.0.1 的 5173、4173 端口。其他来源用 ZST_ORIGINS 设置，以逗号分隔。模块随服务通过 /client.mjs 提供，也可将其放进前端项目。
 
 ```js
 import {createClient} from './client.mjs'
@@ -108,7 +110,7 @@ if (id === 'enrollment') {
 }
 ```
 
-运行 server.py 时按实际端口调整地址。模块返回 ok、status、data、error、offline，业务状态见 data.status。一个页面共用同一客户端。新对话调用 resetConversation()。匿名会话和材料键保存在当前浏览器。api.checklist(guide.data) 读取已选材料并联网核对版本。api.guide() 网络失败时可使用 24 小时内同一学校的有效指南缓存，离线状态须显示 notice。首次加载、页面资源和问答仍需网络。首页与日程使用相同会话，pending_count 为未完成总数，todo_count 为全部记录数，默认返回 50 条，后续用 /todos?offset=50 翻页。
+运行 server.py 时按实际端口调整地址。模块返回 ok、status、data、error、offline，业务状态见 data.status。一个页面共用同一客户端。新对话调用 resetConversation()。此 API 适配器的匿名会话和材料键保存在当前浏览器，指南缓存有效期为 24 小时；使用此适配器时，首次加载、页面资源和问答仍需网络。首页与日程使用相同会话，pending_count 为未完成总数，todo_count 为全部记录数，默认返回 50 条，后续用 /todos?offset=50 翻页。
 
 ## 用校内资源文件验证问答
 

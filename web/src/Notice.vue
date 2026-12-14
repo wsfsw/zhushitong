@@ -1,22 +1,18 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { createClient } from './client.mjs'
+import { ref, computed } from 'vue'
+import { NOTICES } from './demoData.mjs'
 
 const props = defineProps({ noticeId: { type: String, default: '' } })
 const emit = defineEmits(['close', 'open', 'ask'])
-const api = createClient('http://127.0.0.1:8766')
-const notice = ref(null)
-const error = ref('')
+const notice = computed(() => NOTICES.find(item => item.id === props.noticeId) || null)
+const error = computed(() => notice.value ? '' : '通知不存在')
 const copyMessage = ref('')
 const expired = computed(() => {
   const date = Date.parse(`${notice.value?.date || ''}T00:00:00`)
-  return Number.isFinite(date) && Date.now() - date > 365 * 24 * 60 * 60 * 1000
-})
-
-onMounted(async () => {
-  const r = await api.request('/notices/' + encodeURIComponent(props.noticeId))
-  if (r.ok) notice.value = r.data
-  else error.value = r.error || '加载失败'
+  if (!Number.isFinite(date)) return false
+  const expires = new Date(date)
+  expires.setFullYear(expires.getFullYear() + 1)
+  return Date.now() > expires.getTime()
 })
 
 async function copySource() {
@@ -54,17 +50,19 @@ async function copySource() {
         <span class="source-tag">{{ notice.demo ? '本地演示通知' : '校园通知' }}</span>
         <h1>{{ notice.title }}</h1>
         <p class="meta">{{ notice.department }} · {{ notice.date }}</p>
+        <p v-if="notice.withdrawn" class="expired">该通知已撤回，仅保留标题与日期。</p>
         <p v-if="expired" class="expired">该通知可能已过期</p>
-        <p class="content">{{ notice.body || '内容待补充' }}</p>
-        <div v-if="notice.attachments?.length" class="attachments">
+        <p v-if="!notice.withdrawn" class="content">{{ notice.body || '内容待补充' }}</p>
+        <p v-if="expired && !notice.guide_id" class="expired">现行规定入口待核验</p>
+        <div v-if="!notice.withdrawn && notice.attachments?.length" class="attachments">
           <p>附件</p>
           <span v-for="attachment in notice.attachments" :key="attachment">{{ attachment }}（附件请到原公告查看）</span>
         </div>
-        <button v-if="notice.guide_id" class="related" @click="emit('open', notice.guide_id)">
-          <span><small>相关事项</small><strong>在读证明办理</strong></span><span class="arrow">›</span>
+        <button v-if="notice.guide_id && !notice.withdrawn" class="related" @click="emit('open', notice.guide_id)">
+          <span><small>{{ expired ? '现行规定' : '相关事项' }}</small><strong>在读证明办理</strong></span><span class="arrow">›</span>
         </button>
       </div>
-      <footer class="notice-actions">
+      <footer v-if="!notice.withdrawn" class="notice-actions">
         <p class="copy-message" aria-live="polite">{{ copyMessage }}</p>
         <div class="buttons">
           <button class="copy" @click="copySource">复制来源</button>

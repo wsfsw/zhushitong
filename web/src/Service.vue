@@ -1,22 +1,10 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { createClient } from './client.mjs'
+import { CATEGORIES, HOT_ITEMS } from './demoData.mjs'
+import { showToast } from 'vant'
 
 const emit = defineEmits(['open'])
-const api = createClient('http://127.0.0.1:8766')
-const cats = ref([])
-const hot = ref([])
-const loading = ref(true)
-const error = ref('')
-
-onMounted(async () => {
-  const r = await api.request('/services')
-  if (r.ok) {
-    cats.value = r.data.categories
-    hot.value = r.data.hot
-  } else error.value = r.error || '服务目录加载失败'
-  loading.value = false
-})
+const cats = CATEGORIES
+const hot = HOT_ITEMS
 
 function iconFor(name) {
   return {
@@ -27,6 +15,14 @@ function iconFor(name) {
     财务与一卡通: '▱',
   }[name] || '•'
 }
+
+function openCategory(category) {
+  if (!category.enabled) {
+    showToast('即将上线')
+    return
+  }
+  emit('open', category.guide_id)
+}
 </script>
 
 <template>
@@ -35,17 +31,13 @@ function iconFor(name) {
     <h1 class="page-title">办什么事</h1>
     <p class="hint">本期开放教务类，其余服务即将上线。</p>
 
-    <p v-if="loading" class="state">加载服务目录中…</p>
-    <p v-else-if="error" class="state error">{{ error }}</p>
-
-    <div v-else class="grid">
+    <div class="grid">
       <button
         v-for="c in cats"
         :key="c.name"
         class="cat"
         :class="{ off: !c.enabled }"
-        :disabled="!c.enabled"
-        @click="emit('open', c.guide_id)"
+        @click="openCategory(c)"
       >
         <span class="cat-icon" :class="{ enabled: c.enabled }" aria-hidden="true">{{ iconFor(c.name) }}</span>
         <span class="cat-name">{{ c.name }}</span>
@@ -65,7 +57,7 @@ function iconFor(name) {
       </div>
       <span class="arrow">›</span>
     </button>
-    <p v-if="!loading && !error && !hot.length" class="empty">当前没有可用的热门事项</p>
+    <p v-if="!hot.length" class="empty">当前没有可用的热门事项</p>
   </div>
 </template>
 
@@ -90,8 +82,7 @@ function iconFor(name) {
 .item-name { margin: 0 0 5px; color: #293d57; font-size: 14px; font-weight: 650; }
 .item-meta { margin: 0; color: #8492a7; font-size: 11px; }
 .arrow { color: #8a9ab0; font-size: 20px; }
-.state, .empty { padding: 22px 10px; color: #8492a7; font-size: 12px; text-align: center; }
-.error { color: #c83d38; }
+.empty { padding: 22px 10px; color: #8492a7; font-size: 12px; text-align: center; }
 @media (min-width: 600px) {
   .service { min-height: 100%; }
 }

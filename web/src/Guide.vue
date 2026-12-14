@@ -1,45 +1,11 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { createClient } from './client.mjs'
+import { ref, computed } from 'vue'
+import { GUIDE as DEMO_GUIDE } from './demoData.mjs'
 
 const emit = defineEmits(['close', 'ask'])
-const api = createClient('http://127.0.0.1:8766')
-const guide = ref(null)
-const error = ref('')
-const loading = ref(true)
-const done = ref([])
-const checklistError = ref('')
+const guide = ref(DEMO_GUIDE)
 const copyMessage = ref('')
 const sourceSection = computed(() => guide.value?.sections.find(section => section.title === '信息来源'))
-
-onMounted(async () => {
-  const r = await api.guide()
-  if (r.ok) {
-    guide.value = r.data
-    const saved = await api.checklist(guide.value)
-    if (saved.ok && saved.data.materials) {
-      done.value = Object.entries(saved.data.materials)
-        .filter(([, state]) => state === '已准备')
-        .map(([key]) => key)
-    } else if (saved.ok) {
-      checklistError.value = saved.data.status || '清单状态需要重新核验'
-    } else if (!saved.ok) {
-      checklistError.value = '清单状态暂未同步，请稍后重试'
-    }
-  } else error.value = r.error || '加载失败'
-  loading.value = false
-})
-
-async function toggle(key, checked) {
-  const updated = checked
-    ? [...new Set([...done.value, key])]
-    : done.value.filter(item => item !== key)
-  done.value = updated
-  const result = await api.checklist(guide.value, updated)
-  checklistError.value = result.ok
-    ? result.data.materials ? '' : result.data.status || '清单状态需要重新核验'
-    : '清单状态暂未同步，请稍后重试'
-}
 
 async function copySource() {
   const source = sourceSection.value
@@ -78,10 +44,7 @@ function materialList(section) {
       <span class="bar-space"></span>
     </header>
 
-    <p v-if="loading" class="hint">加载中…</p>
-    <p v-else-if="error" class="hint error">{{ error }}</p>
-
-    <template v-else-if="guide">
+    <template v-if="guide">
       <section class="guide-head">
         <h1>{{ guide.item || '在读证明办理' }}</h1>
         <div class="guide-meta">
@@ -98,16 +61,15 @@ function materialList(section) {
         <template v-if="sec.title === '材料清单'">
           <div class="material-table">
             <div class="material-head"><span>材料</span><span>份数 / 形式</span><span>获取方式</span></div>
-            <label v-for="m in materialList(sec)" :key="m.key" class="mat">
-              <span class="mat-name"><input type="checkbox" :checked="done.includes(m.key)" @change="toggle(m.key, $event.target.checked)" /><span>{{ m.name || '该字段待核验' }}</span></span>
+            <div v-for="m in materialList(sec)" :key="m.key" class="mat">
+              <span class="mat-name">{{ m.name || '该字段待核验' }}</span>
               <span>{{ m.quantity || '待核验' }}<small>{{ m.form && m.form !== m.quantity ? ` · ${m.form}` : '' }}</small></span>
               <span>{{ m.obtain || '待核验' }}</span>
               <span class="mat-required" :class="{ optional: m.required === false }">
                 {{ m.required === true ? '必需' : m.required === false ? '可选' : '待核验' }}
               </span>
-            </label>
+            </div>
           </div>
-          <p v-if="checklistError" class="inline-note">{{ checklistError }}</p>
         </template>
 
         <template v-else-if="Array.isArray(sec.content)">
@@ -163,7 +125,6 @@ function materialList(section) {
 .material-head { padding: 0 0 8px; color: #8392a8; font-size: 11px; }
 .mat { position: relative; min-height: 48px; padding: 8px 0; border-top: 1px solid #e8edf4; color: #31445e; font-size: 12px; line-height: 1.45; }
 .mat-name { display: flex; align-items: center; gap: 6px; }
-.mat input { width: 15px; height: 15px; margin: 0; accent-color: #315da7; }
 .mat small { display: block; color: #8b98aa; font-size: 10px; }
 .mat-required { position: absolute; right: 0; bottom: 1px; color: #8b98aa; font-size: 9px; }
 .mat-required.optional { color: #6880a2; }

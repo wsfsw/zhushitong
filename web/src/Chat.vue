@@ -1,18 +1,18 @@
 <script setup>
 import { ref, nextTick, onMounted, onActivated, watch } from 'vue'
-import { createClient } from './client.mjs'
+import { answerLocal } from './demoData.mjs'
 
 const props = defineProps({
   quick: { type: Array, default: () => [] },
   seed: { type: String, default: '' },
 })
 const emit = defineEmits(['seeded', 'close'])
-const api = createClient('http://127.0.0.1:8766')
 const messages = ref([])
 const text = ref('')
 const sending = ref(false)
 const listEl = ref(null)
 const copyMessages = ref({})
+const hasGuideContext = ref(false)
 let mounted = false
 
 async function send(value) {
@@ -22,15 +22,15 @@ async function send(value) {
   messages.value.push({ role: 'user', text: q })
   await scroll()
   sending.value = true
-  const r = await api.ask(q)
+  const r = answerLocal(q, hasGuideContext.value)
   sending.value = false
-  if (!r.ok) {
-    messages.value.push({ role: 'bot', kind: 'error', text: r.error || '连接失败' })
-  } else if (r.data.sections) {
-    messages.value.push({ role: 'bot', kind: 'answer', data: r.data })
-  } else {
+  if (r.kind === 'refuse') {
     messages.value.push({ role: 'bot', kind: 'refuse', data: r.data })
+  } else {
+    messages.value.push({ role: 'bot', kind: 'answer', data: r.data })
+    hasGuideContext.value = true
   }
+  messages.value = messages.value.slice(-6)
   await scroll()
 }
 
@@ -116,9 +116,10 @@ onActivated(scroll)
 
         <div v-else class="msg bot">
           <div class="card answer">
-          <div v-if="m.data.status && m.data.status !== '有效'" class="degrade">
+            <div v-if="m.data.status && m.data.status !== '有效'" class="degrade">
               信息待核验：出发前请向主管窗口确认。
             </div>
+            <p v-if="m.data.answer" class="answer-copy">{{ m.data.answer }}</p>
             <div v-for="(sec, j) in m.data.sections" :key="j" class="part">
               <p class="part-title">{{ sec.title }}</p>
 
@@ -187,6 +188,7 @@ onActivated(scroll)
 .line { margin: 5px 0; color: #31445e; font-size: 13px; line-height: 1.6; }
 .muted { color: #8492a7; }
 .degrade { margin-bottom: 9px; padding: 8px 10px; border-radius: 8px; background: #fff4dd; color: #966215; font-size: 12px; line-height: 1.5; }
+.answer-copy { margin: 0 0 10px; color: #31445e; font-size: 13px; font-weight: 650; line-height: 1.6; }
 .source summary { margin-top: 7px; color: #6380a7; font-size: 11px; line-height: 1.5; }
 .quote { margin: 7px 0 0; padding-left: 8px; border-left: 3px solid #cad7e9; color: #7d8da4; font-size: 11px; line-height: 1.6; }
 .source-link { margin: 8px 0 0; color: #6f819b; font-size: 11px; overflow-wrap: anywhere; }

@@ -1,36 +1,20 @@
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue'
-import { createClient } from './client.mjs'
+import { ref, watch } from 'vue'
+import { searchLocal } from './demoData.mjs'
 
-const emit = defineEmits(['close', 'open', 'ask'])
-const api = createClient('http://127.0.0.1:8766')
-const q = ref('')
-const data = ref(null)
-const loading = ref(false)
-const error = ref('')
+const emit = defineEmits(['close', 'open', 'ask', 'update:modelValue'])
+const props = defineProps({ modelValue: { type: String, default: '' } })
+const q = ref(props.modelValue)
+const data = ref(searchLocal(props.modelValue))
 const suggestions = ['在读证明', '开证明', '在校证明', '学籍证明']
-let timer
-let requestId = 0
 
-watch(q, () => {
-  clearTimeout(timer)
-  const currentId = ++requestId
-  const value = q.value.trim()
-  error.value = ''
-  if (!value) { data.value = null; loading.value = false; return }
-  timer = setTimeout(async () => {
-    loading.value = true
-    const r = await api.request('/search?q=' + encodeURIComponent(value))
-    if (currentId !== requestId) return
-    loading.value = false
-    if (r.ok) data.value = r.data
-    else error.value = r.error || '搜索失败，请稍后重试'
-  }, 200)
+watch(q, value => {
+  emit('update:modelValue', value)
+  data.value = searchLocal(value)
 })
 
-onBeforeUnmount(() => {
-  clearTimeout(timer)
-  requestId += 1
+watch(() => props.modelValue, value => {
+  if (value !== q.value) q.value = value
 })
 </script>
 
@@ -43,9 +27,6 @@ onBeforeUnmount(() => {
 
     <div class="body">
       <p v-if="!q.trim()" class="hint">输入“在”“开证明”试试</p>
-      <p v-else-if="loading" class="hint">搜索中…</p>
-      <p v-else-if="error" class="hint error">{{ error }}</p>
-
       <template v-else-if="data">
         <div v-for="g in data.groups" :key="g.name" class="group">
           <p class="group-title">{{ g.name }} · {{ g.total }}</p>
