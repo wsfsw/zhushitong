@@ -1,5 +1,5 @@
 // 学生端请求模块。只依赖浏览器标准 API。
-export function createClient(base = new URL('.', import.meta.url).origin, storage = globalThis.localStorage) {
+export function createClient(base = globalThis.location?.origin || '', storage = globalThis.localStorage) {
   const prefix = 'zst:' + base + ':'
   const memory = new Map()
   const read = key => {

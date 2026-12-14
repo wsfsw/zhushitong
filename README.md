@@ -64,6 +64,17 @@ POST /admin/rollback/{version} 重新发布仍有效的历史版本。POST /admi
 
 默认走模板。服务进程中设置 ZST_LLM=1、DEEPSEEK_MODEL 为账户可调用的模型标识、DEEPSEEK_API_KEY 为密钥，再重启服务。DEEPSEEK_BASE_URL 默认 https://api.deepseek.com，程序追加 /chat/completions。密钥仅通过运行环境注入。模型收到归一化意图与限定字段，返回 JSON 后校验来源、学院、版本和字段值。正文四段由本地记录构建。正式启用前使用真实指南抽查至少 10 条。
 
+### 学生端聊天接入
+
+`web/` 中的聊天页通过 `client.mjs` 请求后端 `/ask`，后端不可用时会显示连接错误，不会静默切回本地模拟回答。默认 API 地址为 `http://127.0.0.1:8766`。本机联调时先按上文启动后端，再在 `web/` 目录启动前端：
+
+```powershell
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:8766'
+npm run dev
+```
+
+配置 `ZST_LLM=1`、`DEEPSEEK_MODEL` 和 `DEEPSEEK_API_KEY` 后，聊天页会显示“模型已配置”；否则显示“知识库问答”。模型密钥仅配置在后端运行环境，不能放进前端或提交到代码库。静态部署时构建前将 `VITE_API_BASE_URL` 设为后端 HTTPS 地址，并在后端 `ZST_ORIGINS` 中允许前端站点域名。当前演示指南内容为虚构示例；提问会发送到后端，请勿输入个人信息。
+
 ## 验证
 
 运行 python -X utf8 test_backend.py。测试使用临时数据库和本机模拟模型，覆盖正式空库、20 条口语问法、10 条越界问题、追问、生成审核、并发更新、回退与撤销持久化。本机 50 次串行搜索“在”的 P95 约 3.0 毫秒。演示样题与词表有重合，真实命中率待独立样本检验。

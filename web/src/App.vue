@@ -211,7 +211,7 @@ function formatNoticeDate(date) {
             <button @click="showProfileMessage">关于与数据说明 <span>›</span></button>
             <button @click="showProfileMessage">清除本地数据 <span>›</span></button>
           </div>
-          <p class="privacy-note">本原型使用演示数据，办事内容以窗口答复为准；不采集、不上传任何个人信息。</p>
+          <p class="privacy-note">本原型使用演示数据。提问会发送至配置的问答服务，请勿输入姓名、学号、联系方式等个人信息；办事内容以窗口答复为准。</p>
         </section>
     </main>
 

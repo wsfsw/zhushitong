@@ -1,6 +1,8 @@
 <script setup>
 import { ref, nextTick, onMounted, onActivated, watch } from 'vue'
-import { answerLocal } from './demoData.mjs'
+import { createClient } from '../../client.mjs'
+
+const api = createClient(import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8766')
 
 const props = defineProps({
   quick: { type: Array, default: () => [] },
@@ -12,8 +14,17 @@ const text = ref('')
 const sending = ref(false)
 const listEl = ref(null)
 const copyMessages = ref({})
-const hasGuideContext = ref(false)
+const agentStatus = ref('正在连接')
 let mounted = false
+
+async function checkAgentStatus() {
+  const result = await api.request('/health')
+  if (!result.ok) {
+    agentStatus.value = '后端未连接'
+    return
+  }
+  agentStatus.value = result.data.model_enabled ? '模型已配置' : '知识库问答'
+}
 
 async function send(value) {
   const q = (value ?? text.value).trim()
@@ -22,13 +33,20 @@ async function send(value) {
   messages.value.push({ role: 'user', text: q })
   await scroll()
   sending.value = true
-  const r = answerLocal(q, hasGuideContext.value)
+  const r = await api.ask(q)
   sending.value = false
-  if (r.kind === 'refuse') {
+  if (!r.ok) {
+    messages.value.push({ role: 'bot', kind: 'error', text: r.error })
+  } else if (r.data.status === '拒答') {
     messages.value.push({ role: 'bot', kind: 'refuse', data: r.data })
-  } else {
+  } else if (Array.isArray(r.data.sections)) {
     messages.value.push({ role: 'bot', kind: 'answer', data: r.data })
-    hasGuideContext.value = true
+  } else {
+    messages.value.push({
+      role: 'bot',
+      kind: 'error',
+      text: r.data.notice || r.data.message || `暂时无法回答（${r.data.status || '未知状态'}）`,
+    })
   }
   messages.value = messages.value.slice(-6)
   await scroll()
@@ -66,6 +84,7 @@ async function copySource(data, index) {
 onMounted(async () => {
   mounted = true
   await scroll()
+  void checkAgentStatus()
   if (props.seed) {
     await send(props.seed)
     emit('seeded')
@@ -86,7 +105,7 @@ onActivated(scroll)
     <header class="chat-bar">
       <button class="back" aria-label="返回首页" @click="emit('close')">‹</button>
       <span>智能体</span>
-      <span class="tag">演示数据</span>
+      <span class="tag">{{ agentStatus }}</span>
     </header>
 
     <div ref="listEl" class="messages">
