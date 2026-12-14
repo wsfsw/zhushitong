@@ -335,9 +335,11 @@ const refuseC = {
   contact: '请联系校内咨询窗口，电话、地点和办公时间待核验。',
 }
 
-function answerText(query) {
+function answerText(query, hasGuideContext) {
   if (/照片|相片|证件照/.test(query)) {
-    return ['待核验', '演示指南未说明是否需要照片，请向主管窗口确认。']
+    return ['待核验', hasGuideContext
+      ? '接上一条「在读证明」：材料表中未列照片要求；若用于特定用途，建议现场确认（来源同上）。'
+      : '在读证明材料表中未列照片要求；若用于特定用途，建议向主管窗口确认。']
   }
   if (/多久|多长时间|几天|几分钟/.test(query)) {
     return ['有效', GUIDE.answers['时长']]
@@ -380,14 +382,15 @@ export function answerLocal(question, hasGuideContext = false) {
     || hasGuideContext
   if (!isGuideQuestion) return { kind: 'refuse', data: refuseA }
 
-  const [status, answer] = answerText(query)
+  const asksAboutPhotos = /照片|相片|证件照/.test(query)
+  const [status, answer] = answerText(query, hasGuideContext)
   return {
     kind: 'answer',
     data: {
       ...GUIDE,
       status,
       answer,
-      sections: GUIDE.sections,
+      sections: asksAboutPhotos ? [] : GUIDE.sections,
     },
   }
 }
