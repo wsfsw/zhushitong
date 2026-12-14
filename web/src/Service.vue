@@ -70,13 +70,15 @@ function openHot(item) {
     </div>
 
     <div class="hot-list">
-    <button v-for="h in hot" :key="h.id" class="item" @click="openHot(h)">
-      <div class="item-main">
-        <p class="item-name">{{ h.name }}</p>
-        <p class="item-meta">{{ h.department }} · {{ h.duration }}</p>
-      </div>
-      <span class="badge">{{ h.tag }}</span>
-    </button>
+      <button v-for="h in hot" :key="h.id" class="item" @click="openHot(h)">
+        <div class="item-main">
+          <div class="item-heading">
+            <p class="item-name">{{ h.name }}</p>
+            <span class="badge">{{ h.tag }}</span>
+          </div>
+          <p class="item-meta">{{ h.department }} · {{ h.duration }}</p>
+        </div>
+      </button>
     </div>
     <p v-if="!hot.length" class="empty">当前没有可用的热门事项</p>
   </div>
@@ -87,9 +89,9 @@ function openHot(item) {
 .bar { display: flex; height: 45px; align-items: center; gap: 12px; margin: 2px 0 11px; color: #1d2c43; font-size: 19px; font-weight: 700; }
 .back { display: grid; width: 34px; height: 34px; place-items: center; padding: 0 0 3px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 4px 12px rgba(42, 69, 108, .08); color: #315da7; font-size: 25px; line-height: 1; }
 .page-title { margin: 0 0 16px; color: #1d2c43; font-size: 23px; font-weight: 750; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
-.cat { position: relative; display: flex; min-height: 132px; flex-direction: column; align-items: flex-start; gap: 6px; padding: 13px; border: 0; border-radius: 20px; background: #fff; box-shadow: 0 8px 20px rgba(42, 69, 108, .06); text-align: left; }
-.cat.off { background: #fbfcfe; }
+.grid { display: grid; grid-auto-rows: 1fr; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.cat { position: relative; display: flex; height: 100%; min-height: 142px; flex-direction: column; align-items: flex-start; gap: 6px; padding: 13px; border: 1px solid #e8edf5; border-radius: 20px; background: #fff; box-shadow: 0 10px 24px rgba(42, 69, 108, .09); text-align: left; }
+.cat.off { background: #fff; }
 .cat-icon { display: grid; width: 36px; height: 36px; place-items: center; margin-bottom: 3px; border-radius: 12px; background: #eaf1fc; color: #315da7; font-size: 21px; }
 .cat-icon svg { width: 21px; height: 21px; }
 .cat:nth-child(2) .cat-icon { background: #fff0e8; color: #c27553; }
@@ -102,12 +104,13 @@ function openHot(item) {
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 9px; }
 .section-title { margin: 0; color: #1d2c43; font-size: 17px; font-weight: 700; }
 .section-heading span { color: #8492a7; font-size: 12px; }
-.hot-list { overflow: hidden; padding: 0 14px; border-radius: 20px; background: #fff; box-shadow: 0 6px 16px rgba(42, 69, 108, .05); }
-.item { display: flex; width: 100%; min-height: 68px; align-items: center; gap: 8px; padding: 12px 0; border: 0; border-bottom: 1px solid #e5eaf1; background: transparent; text-align: left; }
+.hot-list { overflow: hidden; padding: 0 14px; border-radius: 20px; background: #fff; box-shadow: 0 8px 22px rgba(42, 69, 108, .07); }
+.item { display: flex; width: 100%; min-height: 68px; align-items: center; padding: 12px 0; border: 0; border-bottom: 1px solid #e5eaf1; background: transparent; text-align: left; }
 .item:last-child { border-bottom: 0; }
 .item-main { min-width: 0; flex: 1; }
-.item-name { margin: 0 0 5px; color: #293d57; font-size: 15px; font-weight: 650; }
-.item-meta { margin: 0; color: #8492a7; font-size: 11px; line-height: 1.4; }
+.item-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.item-name { min-width: 0; margin: 0; color: #1d2c43; font-size: 16px; font-weight: 600; }
+.item-meta { margin: 0; color: #8492a7; font-size: 12px; line-height: 1.4; }
 .badge { flex: 0 0 auto; padding: 4px 10px; border-radius: 16px; background: #eaf1fb; color: #315da7; font-size: 11px; }
 .empty { padding: 22px 10px; color: #8492a7; font-size: 12px; text-align: center; }
 @media (min-width: 600px) {
