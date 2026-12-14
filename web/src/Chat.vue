@@ -1,7 +1,6 @@
 <script setup>
 import { ref, nextTick, onMounted, onActivated, watch } from 'vue'
 import { answerLocal } from './demoData.mjs'
-import StatusBar from './StatusBar.vue'
 
 const props = defineProps({
   quick: { type: Array, default: () => [] },
@@ -84,7 +83,6 @@ onActivated(scroll)
 
 <template>
   <div class="chat">
-    <StatusBar />
     <header class="chat-bar">
       <button class="back" aria-label="返回首页" @click="emit('close')">‹</button>
       <span>智能体</span>

@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import { showToast } from 'vant'
 import { HOME } from './demoData.mjs'
 import Splash from './Splash.vue'
-import StatusBar from './StatusBar.vue'
 import Guide from './Guide.vue'
 import Chat from './Chat.vue'
 import Search from './Search.vue'
@@ -73,7 +72,6 @@ function showProfileMessage() {
     <main v-show="page === 'tabs' && tab !== 'agent' && tab !== 'service'" class="page">
       <section v-if="tab === 'home'" class="home">
           <header class="home-hero">
-            <StatusBar light class="home-status" />
             <button class="greeting" aria-label="打开我的" @click="tab = 'mine'">
               <span class="greeting-title">{{ home.greeting }}</span>
               <span class="greeting-sub">今天也是元气满满的一天！</span>
@@ -140,7 +138,6 @@ function showProfileMessage() {
         </section>
 
         <section v-else-if="tab === 'plan'" class="plan-page">
-          <StatusBar />
           <header class="subpage-head">
             <button class="back-round" aria-label="返回首页" @click="tab = 'home'">‹</button>
             <h1>日程</h1>
@@ -191,7 +188,6 @@ function showProfileMessage() {
         </section>
 
         <section v-else class="mine-page">
-          <StatusBar />
           <header class="subpage-head">
             <button class="back-round" aria-label="返回首页" @click="tab = 'home'">‹</button>
             <h1>我的</h1>
@@ -258,7 +254,6 @@ function showProfileMessage() {
   background-position: center, center 54%;
   background-size: cover;
 }
-.home-status { position: absolute; top: 7px; right: 0; left: 0; }
 .greeting {
   display: flex;
   flex-direction: column;

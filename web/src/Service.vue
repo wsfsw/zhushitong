@@ -1,7 +1,6 @@
 <script setup>
 import { CATEGORIES, HOT_ITEMS } from './demoData.mjs'
 import { showToast } from 'vant'
-import StatusBar from './StatusBar.vue'
 
 const emit = defineEmits(['open', 'close'])
 const cats = CATEGORIES
@@ -26,7 +25,6 @@ function openHot(item) {
 
 <template>
   <div class="service">
-    <StatusBar />
     <header class="bar">
       <button class="back" aria-label="返回首页" @click="emit('close')">‹</button>
       <span>服务</span>

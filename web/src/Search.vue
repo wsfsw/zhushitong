@@ -1,7 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { searchLocal } from './demoData.mjs'
-import StatusBar from './StatusBar.vue'
 import { showToast } from 'vant'
 
 const emit = defineEmits(['close', 'open', 'ask', 'update:modelValue'])
@@ -30,7 +29,6 @@ function openResult(item) {
 
 <template>
   <div class="search-page">
-    <StatusBar />
     <header class="title-row">
       <button class="back" aria-label="返回首页" @click="emit('close')">‹</button>
       <h1>搜索</h1>
