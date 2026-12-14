@@ -1,3 +1,7 @@
+import eventFair from './assets/event-fair.jpg'
+import eventLecture from './assets/event-lecture.jpg'
+import eventMarathon from './assets/event-marathon.jpg'
+
 const today = new Date()
 
 function dateOffset(days) {
@@ -9,12 +13,9 @@ function dateOffset(days) {
   ].join('-')
 }
 
-function greetingFor(hour) {
-  if (hour < 5 || hour >= 23) return '夜深了'
-  if (hour < 11) return '早上好'
-  if (hour < 13) return '中午好'
-  if (hour < 18) return '下午好'
-  return '晚上好'
+function dateLabel(days) {
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days)
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
 }
 
 export const QUICK_QUESTIONS = [
@@ -25,11 +26,11 @@ export const QUICK_QUESTIONS = [
 ]
 
 export const CATEGORIES = [
-  { name: '教务', description: '证明办理与学籍事务', enabled: true, guide_id: 'enrollment' },
-  { name: '学工', description: '奖助学金与请假', enabled: false },
-  { name: '后勤', description: '宿舍与报修', enabled: false },
-  { name: '图书馆', description: '图书借阅与续借', enabled: false },
-  { name: '财务与一卡通', description: '缴费与校园卡', enabled: false },
+  { name: '教务', description: '学籍证明 · 成绩单 · 缓考免修 · 转专业', enabled: true, guide_id: 'enrollment' },
+  { name: '学工', description: '奖助学金 · 请假 · 宿舍调整 · 心理预约', enabled: false },
+  { name: '后勤', description: '报修 · 水电充值 · 门禁权限 · 快递点', enabled: false },
+  { name: '图书馆', description: '借阅续借 · 查重 · 座位预约 · 馆际互借', enabled: false },
+  { name: '财务与一卡通', description: '缴费 · 发票 · 校园卡补办', enabled: false },
 ]
 
 export const GUIDE = {
@@ -94,49 +95,48 @@ export const GUIDE = {
 
 export const NOTICES = [
   {
-    id: 'proof',
-    title: '在读证明办理提示',
+    id: 'exam',
+    title: '关于本学期期末考试安排',
     category: '教务',
-    department: '模拟校务中心',
-    date: '2026-12-14',
-    body: '请在教务分类中打开在读证明办理指南，出发前核对材料及窗口时间。',
-    attachments: [],
-    url: null,
-    guide_id: 'enrollment',
-    demo: true,
-    withdrawn: false,
-  },
-  {
-    id: 'venue',
-    title: '活动场地调整',
-    category: '活动',
-    department: '模拟校务中心',
-    date: '2026-12-14',
-    body: '读书会场地调整至示例活动中心，请在日程中查看活动时间。',
+    department: '教务处',
+    date: '2026-12-11',
+    body: '原型示例通知，具体安排及要求待核验。',
     attachments: [],
     url: null,
     demo: true,
     withdrawn: false,
   },
   {
-    id: 'library',
-    title: '图书馆开放安排',
+    id: 'library-hours',
+    title: '图书馆期末周延长开放时间',
     category: '图书馆',
-    department: '模拟校务中心',
-    date: '2026-12-14',
-    body: '请在到馆前查阅图书馆发布的开放时间公告。',
+    department: '图书馆',
+    date: '2026-12-10',
+    body: '原型示例通知，开放时间及安排待核验。',
     attachments: [],
     url: null,
     demo: true,
     withdrawn: false,
   },
   {
-    id: 'courses',
-    title: '选课时间提醒',
-    category: '教务',
-    department: '模拟校务中心',
-    date: '2026-12-14',
-    body: '请登录教务系统查看个人选课批次与时间。',
+    id: 'card-maintenance',
+    title: '校园卡系统维护公告',
+    category: '后勤',
+    department: '信息中心',
+    date: '2026-12-09',
+    body: '原型示例通知，维护时间及影响范围待核验。',
+    attachments: [],
+    url: null,
+    demo: true,
+    withdrawn: false,
+  },
+  {
+    id: 'winter-leave',
+    title: '寒假离校登记工作安排',
+    category: '学工',
+    department: '学生工作处',
+    date: '2026-12-08',
+    body: '原型示例通知，登记方式及时间待核验。',
     attachments: [],
     url: null,
     demo: true,
@@ -146,24 +146,92 @@ export const NOTICES = [
 
 export const HOME = {
   demo: true,
-  greeting: `${greetingFor(today.getHours())}，陈同学`,
+  greeting: '早上好，陈同学',
   weather: '多云 22°',
   activities: [
-    { id: 'activity-9', title: '读书会', time: '09:00', place: '示例活动中心' },
-    { id: 'activity-11', title: '生涯讲座', time: '11:00', place: '示例活动中心' },
-    { id: 'activity-14', title: '社团交流', time: '14:00', place: '示例活动中心' },
-    { id: 'activity-16', title: '志愿培训', time: '16:00', place: '示例活动中心' },
-    { id: 'activity-19', title: '校园音乐会', time: '19:00', place: '示例活动中心' },
+    {
+      id: 'marathon',
+      title: '校园马拉松',
+      time: '09:00',
+      date: dateOffset(1),
+      dateLabel: dateLabel(1),
+      place: '田径场',
+      department: '体育部',
+      image: eventMarathon,
+    },
+    {
+      id: 'ai-lecture',
+      title: 'AI 前沿讲座：大模型与教育',
+      time: '14:30',
+      date: dateOffset(1),
+      dateLabel: dateLabel(1),
+      place: '教学楼 B301',
+      department: '计算机学院',
+      image: eventLecture,
+    },
+    {
+      id: 'club-fair',
+      title: '社团招新集市',
+      time: '全天',
+      date: dateOffset(2),
+      dateLabel: dateLabel(2),
+      place: '学生活动中心',
+      department: '校团委',
+      image: eventFair,
+    },
+    {
+      id: 'career-talk',
+      title: '生涯讲座',
+      time: '11:00',
+      date: dateOffset(3),
+      dateLabel: dateLabel(3),
+      place: '教学楼',
+      department: '就业指导中心',
+    },
+    {
+      id: 'volunteer-training',
+      title: '志愿者培训',
+      time: '16:00',
+      date: dateOffset(4),
+      dateLabel: dateLabel(4),
+      place: '学生活动中心',
+      department: '校团委',
+    },
   ],
   todos: [
-    { id: 'demo-1', title: '在读证明办理', deadline: dateOffset(1), done: false, guide_id: 'enrollment', urgent: true },
-    { id: 'demo-2', title: '确认选课', deadline: dateOffset(2), done: false, urgent: true },
-    { id: 'demo-4', title: '归还图书', deadline: dateOffset(4), done: false, urgent: false },
+    {
+      id: 'demo-1',
+      title: '在读证明办理',
+      deadline: dateOffset(4),
+      deadlineText: '本周五前',
+      place: '行政楼 A 座 203 · 学籍科窗口',
+      done: false,
+      guide_id: 'enrollment',
+      urgent: true,
+    },
+    {
+      id: 'demo-2',
+      title: '缓考申请提交',
+      deadline: dateOffset(4),
+      deadlineText: '12/18 截止',
+      place: '教务处 · 需学院签章',
+      done: false,
+      urgent: true,
+    },
+    {
+      id: 'demo-4',
+      title: '图书馆还书',
+      deadline: dateOffset(0),
+      deadlineText: '12/14',
+      place: '图书馆二楼借还台',
+      done: false,
+      urgent: false,
+    },
   ],
   notices: NOTICES,
   pending_count: 3,
   todo_count: 3,
-  activity_count: 5,
+  activity_count: 3,
   quick: QUICK_QUESTIONS,
 }
 
@@ -171,14 +239,34 @@ export const HOT_ITEMS = [
   {
     id: 'enrollment',
     name: GUIDE.item,
-    department: GUIDE.department,
-    duration: GUIDE.duration,
+    department: '教务处学籍科',
+    duration: '约 10 分钟',
+    tag: '高频',
+    available: true,
+    demo: true,
+  },
+  {
+    id: 'transcript',
+    name: '成绩单打印',
+    department: '教务处',
+    duration: '原型示例 · 办理信息待核验',
+    tag: '高频',
+    available: false,
+    demo: true,
+  },
+  {
+    id: 'deferral',
+    name: '缓考申请',
+    department: '教务处',
+    duration: '原型示例 · 截止时间待核验',
+    tag: '限时',
+    available: false,
     demo: true,
   },
 ]
 
 const aliases = ['在读证明', '在校证明', '开证明', '学籍证明', '在读证', '在校生证明', '就读证明', '学籍科']
-const suggestions = ['在读证明', '开证明', '在校证明', '学籍证明']
+const suggestions = ['在读证明怎么办', '缓考', '成绩单', '图书馆']
 
 export function searchLocal(query) {
   const value = query.trim()
@@ -187,17 +275,48 @@ export function searchLocal(query) {
     || value === '在'
   return {
     groups: matched
-      ? [{
-          name: '事项',
-          total: 1,
-          results: [{
-            id: GUIDE.id,
-            guide_id: GUIDE.id,
-            title: GUIDE.item,
-            scope: GUIDE.scope,
-            version: GUIDE.version,
-          }],
-        }]
+      ? [
+          {
+            name: '办事事项',
+            total: 2,
+            results: [
+              {
+                id: GUIDE.id,
+                guide_id: GUIDE.id,
+                title: GUIDE.item,
+                meta: '教务处学籍科 · 四段式内容页',
+              },
+              {
+                id: 'replacement',
+                title: '在读证明补办',
+                meta: '教务处学籍科 · 原型示例，内容待核验',
+              },
+            ],
+          },
+          {
+            name: '活动',
+            total: 0,
+            results: [],
+          },
+          {
+            name: '组织',
+            total: 1,
+            results: [{
+              id: 'computer-science',
+              title: '计算机学院',
+              meta: '学院办公室 · 行政楼 C 座 401（原型示例）',
+            }],
+          },
+          {
+            name: '地点',
+            total: 1,
+            results: [{
+              id: 'enrollment-office',
+              title: '行政楼 A 座 203 · 学籍科窗口',
+              meta: '主管部门：教务处学籍科（原型示例）',
+            }],
+          },
+        ]
       : [],
     suggest: matched ? [] : suggestions,
   }

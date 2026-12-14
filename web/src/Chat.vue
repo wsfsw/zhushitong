@@ -1,6 +1,7 @@
 <script setup>
 import { ref, nextTick, onMounted, onActivated, watch } from 'vue'
 import { answerLocal } from './demoData.mjs'
+import StatusBar from './StatusBar.vue'
 
 const props = defineProps({
   quick: { type: Array, default: () => [] },
@@ -83,6 +84,7 @@ onActivated(scroll)
 
 <template>
   <div class="chat">
+    <StatusBar />
     <header class="chat-bar">
       <button class="back" aria-label="返回首页" @click="emit('close')">‹</button>
       <span>智能体</span>
@@ -94,9 +96,6 @@ onActivated(scroll)
         <span class="welcome-avatar"><i></i><i></i></span>
         <p class="welcome-title">有什么可以帮你？</p>
         <p class="welcome-sub">只回答公开的办事流程，不查个人数据。当前为演示数据。</p>
-        <div class="chips">
-          <button v-for="q in props.quick" :key="q" class="chip" @click="send(q)">{{ q }}</button>
-        </div>
       </div>
 
       <template v-for="(m, i) in messages" :key="i">
@@ -155,11 +154,13 @@ onActivated(scroll)
       <div v-if="sending" class="msg bot"><div class="card muted">正在查…</div></div>
     </div>
 
+    <div v-if="props.quick.length" class="quick-bar">
+      <button v-for="q in props.quick" :key="q" class="chip" @click="send(q)">{{ q }}</button>
+    </div>
     <div class="input-bar">
-      <p class="global-statement">内容整理自公开指南，最终以窗口答复为准</p>
       <div class="compose-row">
-        <input v-model="text" class="input" placeholder="问点什么，比如：要带照片吗" @keyup.enter="send()" />
-        <button class="send" :disabled="sending" @click="send()">发送</button>
+        <input v-model="text" class="input" placeholder="问一句办事问题..." @keyup.enter="send()" />
+        <button class="send" aria-label="发送" :disabled="sending" @click="send()">↑</button>
       </div>
     </div>
   </div>
@@ -168,17 +169,21 @@ onActivated(scroll)
 <style scoped>
 .chat { display: flex; height: 100vh; height: 100dvh; min-height: 0; flex-direction: column; background: #f3f6fb; }
 .chat-bar { position: sticky; top: 0; z-index: 5; display: flex; height: 50px; flex: 0 0 50px; align-items: center; gap: 9px; padding: 0 15px; border-bottom: 1px solid #e8edf4; background: #fff; color: #30455f; font-size: 15px; font-weight: 650; }
-.back { width: 28px; padding: 0; border: 0; background: transparent; color: #315da7; font-size: 27px; line-height: 1; text-align: left; }
-.messages { flex: 1; overflow-y: auto; padding: 12px 12px 140px; overscroll-behavior: contain; }
+.back { display: grid; width: 34px; height: 34px; place-items: center; padding: 0 0 3px; border: 0; border-radius: 50%; background: #f5f7fb; color: #315da7; font-size: 25px; line-height: 1; }
+.messages { flex: 1; overflow-y: auto; padding: 12px 12px 160px; overscroll-behavior: contain; }
 .welcome { padding: 24px 8px; }
 .welcome-avatar { display: flex; width: 36px; height: 30px; align-items: center; justify-content: center; gap: 6px; margin-bottom: 14px; border-radius: 15px; background: linear-gradient(145deg, #8cb8f5, #426fcb); }
 .welcome-avatar i { width: 4px; height: 8px; border-radius: 50%; background: #fff; }
 .welcome-title { margin: 0 0 6px; color: #1d2c43; font-size: 19px; font-weight: 700; }
 .welcome-sub { margin: 0 0 16px; color: #8492a7; font-size: 12px; line-height: 1.6; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { padding: 8px 12px; border: 1px solid #e3eaf4; border-radius: 16px; background: #fff; color: #496381; font-size: 12px; }
+.quick-bar { position: fixed; z-index: 20; bottom: 124px; left: 50%; display: flex; width: min(100%, 430px); gap: 8px; overflow-x: auto; padding: 7px 12px; transform: translateX(-50%); background: rgba(243, 246, 251, .96); scrollbar-width: none; }
+.quick-bar::-webkit-scrollbar { display: none; }
+.chip { flex: 0 0 auto; padding: 8px 12px; border: 0; border-radius: 18px; background: #eaf1fb; color: #315da7; font-size: 12px; white-space: nowrap; }
 .msg { margin-bottom: 12px; }
 .msg.user { width: fit-content; max-width: 82%; margin-left: auto; padding: 11px 14px; border-radius: 15px 15px 3px 15px; background: #315da7; color: #fff; font-size: 14px; line-height: 1.5; }
+.msg.bot { display: flex; align-items: flex-start; gap: 9px; }
+.msg.bot::before { display: block; width: 30px; height: 26px; flex: 0 0 30px; margin-top: 6px; border-radius: 50%; background: radial-gradient(ellipse at 37% 50%, #fff 0 10%, transparent 12%), radial-gradient(ellipse at 63% 50%, #fff 0 10%, transparent 12%), linear-gradient(145deg, #80b8ff, #396bdc); content: ''; }
+.msg.bot .card { min-width: 0; flex: 1; }
 .card { padding: 13px 14px; border-radius: 15px; background: #fff; box-shadow: 0 5px 15px rgba(42, 69, 108, .05); }
 .error-card { color: #bd3b35; }
 .refuse { border-left: 3px solid #d9473f; }
@@ -195,11 +200,10 @@ onActivated(scroll)
 .copy-source { margin-top: 8px; padding: 5px 10px; border: 1px solid #dce5f1; border-radius: 12px; background: #f7f9fc; color: #426ba9; font-size: 11px; }
 .copy-message { min-height: 15px; margin: 3px 0 0; color: #6380a7; font-size: 10px; }
 .statement { margin: 8px 0 0; color: #8492a7; font-size: 10px; line-height: 1.5; }
-.input-bar { position: fixed; z-index: 20; bottom: 66px; left: 50%; display: flex; width: min(100%, 430px); flex-direction: column; gap: 4px; padding: 5px 12px 8px; transform: translateX(-50%); border-top: 1px solid #e8edf4; background: rgba(255,255,255,.97); }
-.global-statement { color: #8492a7; font-size: 9px; text-align: center; }
-.compose-row { display: flex; gap: 8px; }
-.input { min-width: 0; flex: 1; padding: 9px 13px; border: 1px solid #e0e7f0; border-radius: 20px; outline: none; font-size: 13px; }
-.send { padding: 0 16px; border: 0; border-radius: 20px; background: #315da7; color: #fff; font-size: 13px; }
+.input-bar { position: fixed; z-index: 20; bottom: 66px; left: 50%; display: flex; width: min(100%, 430px); padding: 8px 14px; transform: translateX(-50%); border-top: 1px solid #e8edf4; background: rgba(255,255,255,.97); }
+.compose-row { display: flex; width: 100%; gap: 8px; }
+.input { min-width: 0; min-height: 42px; flex: 1; padding: 9px 14px; border: 0; border-radius: 22px; outline: none; background: #f0f3f8; font-size: 13px; }
+.send { width: 42px; height: 42px; flex: 0 0 42px; padding: 0 0 3px; border: 0; border-radius: 50%; background: #315da7; color: #fff; font-size: 24px; line-height: 1; }
 .send:disabled { opacity: .5; }
 .tag { margin-left: auto; padding: 3px 8px; border-radius: 10px; background: #edf3fc; color: #426ba9; font-size: 10px; font-weight: 450; }
 @media (min-width: 600px) {

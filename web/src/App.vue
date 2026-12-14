@@ -1,7 +1,9 @@
 <script setup>
 import { ref } from 'vue'
+import { showToast } from 'vant'
 import { HOME } from './demoData.mjs'
 import Splash from './Splash.vue'
+import StatusBar from './StatusBar.vue'
 import Guide from './Guide.vue'
 import Chat from './Chat.vue'
 import Search from './Search.vue'
@@ -15,6 +17,8 @@ const splash = ref(true)
 const seed = ref('')
 const noticeId = ref('')
 const searchQuery = ref('')
+const planMode = ref('todo')
+const completedTodos = ref([])
 
 function openGuide(id) {
   if (!id) return
@@ -30,6 +34,23 @@ function openChat(question = '') {
 function openNotice(id) {
   noticeId.value = id
   page.value = 'notice'
+}
+
+function navigateTab(item) {
+  const name = item?.name
+  if (!name) return
+  tab.value = name
+  page.value = 'tabs'
+}
+
+function toggleTodo(id) {
+  completedTodos.value = completedTodos.value.includes(id)
+    ? completedTodos.value.filter(todoId => todoId !== id)
+    : [...completedTodos.value, id]
+}
+
+function showProfileMessage() {
+  showToast('本地演示版，相关功能暂未开放')
 }
 </script>
 
@@ -47,11 +68,12 @@ function openNotice(id) {
     />
     <Notice v-if="page === 'notice'" :notice-id="noticeId" @close="page = 'tabs'" @open="openGuide" @ask="openChat" />
     <Chat v-show="page === 'tabs' && tab === 'agent'" :quick="home?.quick || []" :seed="seed" @seeded="seed = ''" @close="tab = 'home'" />
-    <Service v-if="page === 'tabs' && tab === 'service'" @open="openGuide" />
+    <Service v-if="page === 'tabs' && tab === 'service'" @open="openGuide" @close="tab = 'home'" />
 
     <main v-show="page === 'tabs' && tab !== 'agent' && tab !== 'service'" class="page">
       <section v-if="tab === 'home'" class="home">
           <header class="home-hero">
+            <StatusBar light class="home-status" />
             <button class="greeting" aria-label="打开我的" @click="tab = 'mine'">
               <span class="greeting-title">{{ home.greeting }}</span>
               <span class="greeting-sub">今天也是元气满满的一天！</span>
@@ -87,7 +109,7 @@ function openNotice(id) {
               <template v-if="home.todos.length">
                 <button v-for="todo in home.todos.slice(0, 2)" :key="todo.id" class="summary-line todo-link" @click="openGuide(todo.guide_id)">
                   <span class="summary-task" :class="{ urgent: todo.urgent }">{{ todo.title }}</span>
-                  <span class="summary-deadline" :class="{ urgent: todo.urgent }">{{ todo.deadline }}</span>
+                  <span class="summary-deadline" :class="{ urgent: todo.urgent }">{{ todo.deadlineText || todo.deadline }}</span>
                 </button>
               </template>
               <span v-else class="summary-empty">今天没有待办，去日程看看这周安排</span>
@@ -117,41 +139,81 @@ function openNotice(id) {
           </section>
         </section>
 
-        <section v-else-if="tab === 'plan'" class="placeholder-page">
-          <h1 class="page-title">日程</h1>
-          <div class="card">
-            <p class="card-title">待办提醒</p>
-            <div v-for="todo in home.todos" :key="todo.id" class="row">
-              <span class="row-title">{{ todo.title }}</span>
-              <span class="row-meta" :class="{ urgent: todo.urgent }">{{ todo.deadline }}</span>
+        <section v-else-if="tab === 'plan'" class="plan-page">
+          <StatusBar />
+          <header class="subpage-head">
+            <button class="back-round" aria-label="返回首页" @click="tab = 'home'">‹</button>
+            <h1>日程</h1>
+          </header>
+          <div class="plan-switch">
+            <button :class="{ active: planMode === 'todo' }" @click="planMode = 'todo'">待办 · {{ home.pending_count }}</button>
+            <button :class="{ active: planMode === 'activity' }" @click="planMode = 'activity'">活动 · {{ home.activities.length }}</button>
+          </div>
+
+          <template v-if="planMode === 'todo'">
+            <div class="todo-card">
+              <div v-for="todo in home.todos" :key="todo.id" class="todo-row">
+                <button
+                  class="todo-check"
+                  :class="{ checked: completedTodos.includes(todo.id), urgent: todo.urgent }"
+                  :aria-pressed="completedTodos.includes(todo.id)"
+                  :aria-label="completedTodos.includes(todo.id) ? `标记${todo.title}未完成` : `完成${todo.title}`"
+                  @click="toggleTodo(todo.id)"
+                >
+                  <span v-if="completedTodos.includes(todo.id)" aria-hidden="true">✓</span>
+                </button>
+                <button class="todo-copy" @click="todo.guide_id ? openGuide(todo.guide_id) : showToast('原型事项，办理资料待核验')">
+                  <strong :class="{ done: completedTodos.includes(todo.id) }">{{ todo.title }}</strong>
+                  <small>{{ todo.place }}</small>
+                </button>
+                <span class="todo-date" :class="{ urgent: todo.urgent }">{{ todo.deadlineText || todo.deadline }}</span>
+              </div>
             </div>
             <p v-if="!home.todos.length" class="empty-note">今天没有待办，去日程看看这周安排</p>
-          </div>
-          <div class="card section-gap">
-            <p class="card-title">今日活动</p>
-            <div v-for="activity in home.activities" :key="activity.id" class="row">
-              <span class="row-title">{{ activity.title }}</span>
-              <span class="row-meta">{{ activity.time }} · {{ activity.place }}</span>
+          </template>
+
+          <template v-if="planMode === 'todo' || planMode === 'activity'">
+            <div class="plan-section-title">
+              <h2>近期活动</h2>
+              <span>{{ home.activities.length }} 项</span>
             </div>
-            <p v-if="!home.activities.length" class="empty-note">近期暂无活动</p>
-          </div>
+            <div class="activity-card">
+              <div v-for="activity in home.activities" :key="activity.id" class="activity-row">
+                <img v-if="activity.image" :src="activity.image" alt="" class="activity-thumb" />
+                <span v-else class="activity-thumb activity-placeholder" aria-hidden="true">活</span>
+                <div class="activity-copy">
+                  <strong>{{ activity.title }}</strong>
+                  <small>{{ activity.dateLabel }} {{ activity.time }} · {{ activity.place }} · {{ activity.department }}</small>
+                </div>
+              </div>
+            </div>
+          </template>
         </section>
 
-        <section v-else class="placeholder-page">
-          <h1 class="page-title">我的</h1>
-          <div class="profile-card">
-            <span class="profile-avatar">陈</span>
-            <span><strong>档案</strong><small>陈同学（本地演示）</small></span>
+        <section v-else class="mine-page">
+          <StatusBar />
+          <header class="subpage-head">
+            <button class="back-round" aria-label="返回首页" @click="tab = 'home'">‹</button>
+            <h1>我的</h1>
+          </header>
+          <div class="profile-identity">
+            <span class="profile-avatar" aria-hidden="true"><i></i><i></i></span>
+            <span><strong>陈同学</strong><small>计算机学院 · 2025 级</small></span>
           </div>
-          <div class="card">
-            <div class="row"><span class="row-title">我的收藏</span><span class="row-meta">二期开放　›</span></div>
-            <div class="row"><span class="row-title">提问历史</span><span class="row-meta">二期开放　›</span></div>
-            <div class="row"><span class="row-title">关于与数据说明</span><span class="row-meta">演示数据　›</span></div>
+          <div class="mine-card">
+            <button @click="showProfileMessage">我的收藏 <span>›</span></button>
+            <button @click="showProfileMessage">提问历史 <span>›</span></button>
+            <button @click="showProfileMessage">消息通知 <span>›</span></button>
           </div>
+          <div class="mine-card">
+            <button @click="showProfileMessage">关于与数据说明 <span>›</span></button>
+            <button @click="showProfileMessage">清除本地数据 <span>›</span></button>
+          </div>
+          <p class="privacy-note">本原型使用演示数据，办事内容以窗口答复为准；不采集、不上传任何个人信息。</p>
         </section>
     </main>
 
-    <van-tabbar v-if="page === 'tabs'" v-model="tab" class="app-tabbar" active-color="#315da7" inactive-color="#8895aa" fixed>
+    <van-tabbar v-if="page === 'tabs' || page === 'search'" v-model="tab" class="app-tabbar" active-color="#315da7" inactive-color="#8895aa" fixed @click-tab="navigateTab">
       <van-tabbar-item name="home" icon="wap-home-o">首页</van-tabbar-item>
       <van-tabbar-item name="service" icon="apps-o">服务</van-tabbar-item>
       <van-tabbar-item name="agent">
@@ -191,9 +253,12 @@ function openNotice(id) {
   align-items: flex-start;
   justify-content: space-between;
   background:
-    linear-gradient(180deg, rgba(33, 75, 126, .44), rgba(232, 241, 252, .12) 68%, #f3f6fb 100%),
-    linear-gradient(135deg, #6888a9 0%, #c3d6e8 52%, #e8eef5 100%);
+    linear-gradient(180deg, rgba(20, 45, 76, .35), rgba(30, 55, 82, .18) 58%, #f3f6fb 100%),
+    url('./assets/home-campus-panorama.jpg');
+  background-position: center, center 54%;
+  background-size: cover;
 }
+.home-status { position: absolute; top: 7px; right: 0; left: 0; }
 .greeting {
   display: flex;
   flex-direction: column;
@@ -333,11 +398,55 @@ function openNotice(id) {
 .profile-card small { margin-top: 3px; color: #8b98aa; font-size: 11px; }
 .agent-avatar { display: flex; width: 24px; height: 20px; align-items: center; justify-content: center; gap: 4px; border: 1px solid #a9c5ec; border-radius: 10px; background: linear-gradient(145deg, #8cb8f5, #426fcb); box-shadow: 0 2px 4px rgba(49, 93, 167, .2); }
 .agent-avatar i { width: 3px; height: 6px; border-radius: 50%; background: #fff; }
+.plan-page, .mine-page { min-height: calc(100vh - 66px); min-height: calc(100dvh - 66px); padding: 6px 18px 22px; background: #f3f6fb; }
+.subpage-head { display: flex; height: 46px; align-items: center; gap: 12px; margin: 1px 0 20px; }
+.subpage-head h1 { margin: 0; color: #1d2c43; font-size: 19px; font-weight: 700; }
+.back-round { display: grid; width: 34px; height: 34px; place-items: center; padding: 0 0 3px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 4px 12px rgba(42, 69, 108, .08); color: #315da7; font-size: 25px; line-height: 1; }
+.plan-switch { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; margin-bottom: 10px; padding: 4px; border-radius: 14px; background: #e8edf5; }
+.plan-switch button { min-height: 38px; border: 0; border-radius: 11px; background: transparent; color: #6f8097; font-size: 14px; }
+.plan-switch button.active { background: #fff; box-shadow: 0 3px 9px rgba(42, 69, 108, .08); color: #315da7; font-weight: 700; }
+.todo-card, .activity-card { overflow: hidden; padding: 0 14px; border-radius: 20px; background: #fff; box-shadow: 0 8px 22px rgba(42, 69, 108, .06); }
+.todo-row { display: flex; min-height: 65px; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e5eaf1; }
+.todo-row:last-child { border-bottom: 0; }
+.todo-check { display: grid; width: 19px; height: 19px; flex: 0 0 19px; place-items: center; padding: 0; border: 2px solid #c9d2df; border-radius: 6px; background: #fff; color: #fff; font-size: 12px; }
+.todo-check.urgent { border-color: #d9473f; }
+.todo-check.checked { border-color: #315da7; background: #315da7; }
+.todo-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0; border: 0; background: transparent; text-align: left; }
+.todo-copy strong { overflow: hidden; max-width: 100%; color: #293d57; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.todo-copy strong.done { color: #8b98aa; text-decoration: line-through; }
+.todo-copy small { overflow: hidden; max-width: 100%; color: #8492a7; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.todo-date { flex: 0 0 auto; align-self: flex-start; margin-top: 4px; padding: 5px 9px; border-radius: 16px; background: #eff3f8; color: #73839a; font-size: 11px; white-space: nowrap; }
+.todo-date.urgent { background: #fff0ef; color: #ca4a41; font-weight: 650; }
+.plan-section-title { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 9px; }
+.plan-section-title h2 { margin: 0; color: #1d2c43; font-size: 17px; font-weight: 700; }
+.plan-section-title span { color: #8492a7; font-size: 12px; }
+.activity-row { display: flex; min-height: 82px; align-items: center; gap: 11px; padding: 10px 0; border-bottom: 1px solid #e5eaf1; }
+.activity-row:last-child { border-bottom: 0; }
+.activity-thumb { width: 54px; height: 54px; flex: 0 0 54px; border-radius: 13px; object-fit: cover; }
+.activity-placeholder { display: grid; place-items: center; background: #eaf1fc; color: #315da7; font-size: 17px; font-weight: 700; }
+.activity-copy { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
+.activity-copy strong { overflow: hidden; color: #293d57; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.activity-copy small { display: -webkit-box; overflow: hidden; color: #8492a7; font-size: 11px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.profile-identity { display: flex; align-items: center; gap: 13px; margin: 1px 0 20px; }
+.profile-avatar { position: relative; display: flex; width: 52px; height: 52px; flex: 0 0 52px; align-items: center; justify-content: center; gap: 6px; border-radius: 19px; background: #edf3fc; }
+.profile-avatar::before { position: absolute; inset: 8px 6px; border-radius: 24px; background: linear-gradient(145deg, #83b9ff, #396bdc); content: ''; }
+.profile-avatar i { z-index: 1; width: 5px; height: 10px; border-radius: 50%; background: #fff; }
+.profile-identity strong, .profile-identity small { display: block; }
+.profile-identity strong { color: #1d2c43; font-size: 18px; font-weight: 700; }
+.profile-identity small { margin-top: 4px; color: #8492a7; font-size: 12px; }
+.mine-card { overflow: hidden; margin-bottom: 12px; border-radius: 20px; background: #fff; box-shadow: 0 7px 20px rgba(42, 69, 108, .05); }
+.mine-card button { display: flex; width: 100%; min-height: 49px; align-items: center; justify-content: space-between; padding: 0 14px; border: 0; border-bottom: 1px solid #e8edf4; background: #fff; color: #31445e; font-size: 14px; text-align: left; }
+.mine-card button:last-child { border-bottom: 0; }
+.mine-card button span { color: #a4b1c2; font-size: 22px; }
+.privacy-note { margin: 12px 0 0; color: #8492a7; font-size: 11px; line-height: 1.6; }
 :deep(.app-tabbar) { left: 50%; width: min(100%, 430px); height: 66px; transform: translateX(-50%); border-top: 1px solid #e4e9f1; box-shadow: 0 -4px 16px rgba(31, 57, 91, .04); }
 :deep(.app-tabbar .van-tabbar-item) { color: #8995a8; }
 :deep(.app-tabbar .van-tabbar-item--active) { color: #315da7; }
 :deep(.app-tabbar .van-tabbar-item__icon) { margin-bottom: 3px; font-size: 19px; }
 :deep(.app-tabbar .van-tabbar-item__text) { font-size: 11px; }
+.agent-avatar { width: 38px; height: 32px; gap: 6px; transform: translateY(-7px); border-width: 2px; border-radius: 18px; box-shadow: 0 5px 12px rgba(49, 93, 167, .28); }
+.agent-avatar i { width: 4px; height: 8px; }
+:deep(.app-tabbar .van-tabbar-item:nth-child(3) .van-tabbar-item__icon) { margin-bottom: -2px; }
 @media (max-height: 700px) and (max-width: 430px) {
   .home { padding-bottom: 10px; }
   .home-hero { min-height: 132px; padding-top: 34px; padding-bottom: 18px; }
