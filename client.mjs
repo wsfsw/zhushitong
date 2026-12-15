@@ -14,6 +14,13 @@ export function createClient(base = globalThis.location?.origin || '', storage =
   let session = read('session')
   let opening
   let history = []
+  let conversation = []
+  let generation = 0
+  function resetConversation() {
+    generation++
+    history = []
+    conversation = []
+  }
   const failed = (status, error) => ({ok:false, status, data:null, error, offline:status===0})
 
   async function send(path, method, body, token) {
@@ -23,7 +30,7 @@ export function createClient(base = globalThis.location?.origin || '', storage =
     try {
       const response = await fetch(base + path, {
         method, headers, body: JSON.stringify(body), cache:'no-store',
-        signal: AbortSignal.timeout(path==='/ask' ? 16000 : 6000)
+        signal: AbortSignal.timeout(path==='/ask' ? 55000 : 6000)
       })
       const data = await response.json()
       if (!response.ok) return failed(response.status, data.detail || '请求失败')
@@ -56,7 +63,7 @@ export function createClient(base = globalThis.location?.origin || '', storage =
     const result = await send(path,method,body,session)
     if (result.status===401 && session) {
       session = null
-      history = []
+      resetConversation()
       save('session',null)
     }
     if (cacheable) {
@@ -74,8 +81,20 @@ export function createClient(base = globalThis.location?.origin || '', storage =
   }
 
   async function ask(text, params={}) {
-    const result = await request('/ask','POST',{...params,text,history})
-    if (result.ok && result.data.history) history = result.data.history.slice(-3)
+    const current = generation
+    const result = await request('/ask','POST',{...params,text,history,conversation})
+    if (result.ok && current === generation) {
+      const data = result.data
+      if (data.history) history = data.history.slice(-30)
+      if (data.reply && !['拒答','暂不可用'].includes(data.status)) {
+        conversation.push({question:text, response:data.reply.slice(0,12000)})
+        let size = conversation.reduce((n,t) => n + t.question.length + t.response.length, 0)
+        while (conversation.length > 30 || size > 32000) {
+          const t = conversation.shift()
+          size -= t.question.length + t.response.length
+        }
+      }
+    }
     return result
   }
 
@@ -92,6 +111,6 @@ export function createClient(base = globalThis.location?.origin || '', storage =
     const saved = read(key) || {version:guide.version,done:[]}
     return request('/changes','POST',{...saved,scope:guide.scope,school:guide.scope})
   }
-  return {request, ask, checklist, resetConversation:()=>{history=[]},
+  return {request, ask, checklist, resetConversation,
           guide:(school='')=>request('/guides/enrollment?school='+encodeURIComponent(school))}
 }

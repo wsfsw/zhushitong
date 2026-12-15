@@ -25,7 +25,7 @@ python -X utf8 server.py
 
 - GET /home 提供同源的活动、待办、通知、快捷问题和分类。日程可复用活动列表。
 - GET /search?q=在 可查事项。GET /guide 返回四段指南及来源。多学院时传 school 选择适用范围。
-- POST /ask 发送 {"text":"在读证明怎么开"}。把响应的 history 原样附到下一次请求，例如 {"text":"那要带照片吗","history":[{"scope":"通用","version":1,"item":"在读证明办理"}]}。客户端保留至多三轮事项信息。材料追问可附 material 字段，值为材料键。
+- POST /ask 发送 {"text":"在读证明怎么开"}。把响应的 history 原样附到下一次请求，例如 {"text":"那要带照片吗","history":[{"scope":"通用","version":1,"item":"在读证明办理"}]}。客户端另以 conversation 传递最近 30 轮实际问答（每轮 question 和 response），历史合计最多 32000 字符。仅在当前页面内存保存，刷新后清空。材料追问可附 material 字段，值为材料键。
 - POST /changes 发送 {"version":1,"scope":"通用","done":["student_card"]}。学院专用版本另传 school。材料键跨版本保持稳定，修改材料要求会提示重新确认。
 - GET /health 显示模式、可用模型开关和置信度阈值。名称、别名和关键词命中后归一为事项名称，字组余弦分数用于事项分流。阈值 0.65 与 0.85 通过 ZST_MIN_SCORE 和 ZST_ANSWER_SCORE 配置。条款按关键词与字组向量两路排名融合，最多返回五个相关字段。分数反映名称匹配程度。
 
@@ -62,9 +62,9 @@ POST /admin/rollback/{version} 重新发布仍有效的历史版本。POST /admi
 
 ## DeepSeek 联调
 
-默认走模板。服务进程中设置 ZST_LLM=1、DEEPSEEK_MODEL 为账户可调用的模型标识、DEEPSEEK_API_KEY 为密钥，再重启服务。DEEPSEEK_BASE_URL 默认 https://api.deepseek.com，程序追加 /chat/completions。密钥仅通过运行环境注入。校内指南问答中，模型收到归一化意图与限定字段，返回 JSON 后校验来源、学院、版本和字段值。正文四段由本地记录构建。正式启用前使用真实指南抽查至少 10 条。
+配置 DEEPSEEK_API_KEY 后默认启用 DeepSeek（默认 deepseek-flash，可设置 DEEPSEEK_MODEL）。设置 ZST_LLM=0 可切换到纯本地模式。默认服务 https://api.deepseek.com，支持通过 DEEPSEEK_BASE_URL 修改兼容接口地址。请勿把密钥放进前端或提交仓库。
 
-通用问题在启用模型后会将本轮问题发给 DeepSeek，不附带聊天记录和校内资料。模型需返回 JSON，涉及学校规定、联系方式或无法核实的内容会被拦截。校内办事优先使用已发布的指南，缺少依据时询问学院全称。咨询电话优先采用有效指南中的对应条目，未收录时使用 college_contacts.json 中的 17 个学院公开办公电话。括号内地址仅指教学办公室。请勿输入个人信息。
+启用时，后端先检查个人查询和敏感信息，再将本轮问题和受限的近期对话发给模型。通用问题直接采用模型回答。校内问题用有效知识核对候选答案，只有规范化后一致才采用候选，其余按知识库答复。无依据时追问或提供咨询方式。模型不可用时本地资料仍可查询。
 
 ### 学生端聊天接入
 先启动后端，再在 web 目录启动前端。开发和预览默认通过同源 /api 代理到本机 8766 端口。可用 ZST_API_TARGET 修改代理目标。

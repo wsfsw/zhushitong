@@ -37,3 +37,16 @@ const cached=await again.guide()
 assert.ok(cached.offline && cached.data.status==='待核验')
 assert.equal((await again.guide('其他学院')).ok,false)
 console.log('CORS, navigation, todo sync, checklist, follow-up, error and offline checks passed')
+
+let submitted
+globalThis.fetch=async (_,options)=>{
+  submitted=JSON.parse(options.body)
+  return Response.json({status:'通用回答',reply:'测试回答',history:[]})
+}
+again.resetConversation()
+for(let i=0;i<35;i++) await again.ask('问题'+i)
+assert.equal(submitted.conversation.length,30)
+assert.equal(submitted.conversation[0].question,'问题4')
+again.resetConversation()
+await again.ask('新话题')
+assert.deepEqual(submitted.conversation,[])

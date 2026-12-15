@@ -304,7 +304,7 @@ def install(app,admin,guide):
     @ops.get("/model/status")
     def probe():
         key=os.getenv("DEEPSEEK_API_KEY")
-        model=os.getenv("DEEPSEEK_MODEL")
+        model=os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
         if not key:
             return {"status":"未配置密钥"}
         try:

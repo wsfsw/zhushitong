@@ -1764,6 +1764,14 @@
     "schemas": {
       "Ask": {
         "properties": {
+          "conversation": {
+            "items": {
+              "$ref": "#/components/schemas/Exchange"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Conversation"
+          },
           "guide_id": {
             "anyOf": [
               {
@@ -1777,7 +1785,7 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 500,
+            "maxLength": 4000,
             "minLength": 1,
             "title": "Text"
           },
@@ -1792,7 +1800,7 @@
               "$ref": "#/components/schemas/Turn"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 30,
             "title": "History"
           },
           "material": {
@@ -1943,6 +1951,29 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Edit"
+      },
+      "Exchange": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "response": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Response"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question",
+          "response"
+        ],
+        "title": "Exchange"
       },
       "Favorite": {
         "properties": {

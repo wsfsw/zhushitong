@@ -27,10 +27,10 @@ async function checkAgentStatus() {
 async function send(value) {
   const q = (value ?? text.value).trim()
   if (!q || sending.value) return
+  sending.value = true
   text.value = ''
   messages.value.push({ role: 'user', text: q })
   await scroll()
-  sending.value = true
   const r = await api.ask(q)
   sending.value = false
   if (!r.ok) {
@@ -46,7 +46,6 @@ async function send(value) {
       text: r.data.reply || r.data.notice || r.data.message || `暂时无法回答（${r.data.status || '未知状态'}）`,
     })
   }
-  messages.value = messages.value.slice(-6)
   await scroll()
 }
 
@@ -110,7 +109,7 @@ onActivated(scroll)
       <div v-if="!messages.length" class="welcome">
         <span class="welcome-avatar"><i></i><i></i></span>
         <p class="welcome-title">有什么可以帮你？</p>
-        <p class="welcome-sub">校内事项优先查指南，通用问题由 DeepSeek 回答。请勿输入个人信息。</p>
+        <p class="welcome-sub">由 DeepSeek 回答，校内信息以知识库为准。近期对话会发送给模型，请勿输入个人信息。</p>
       </div>
 
       <template v-for="(m, i) in messages" :key="i">
@@ -178,7 +177,7 @@ onActivated(scroll)
     </div>
     <div class="input-bar">
       <div class="compose-row">
-        <input v-model="text" class="input" placeholder="问一句办事问题..." @keyup.enter="send()" />
+        <input v-model="text" class="input" maxlength="4000" placeholder="问一句办事问题..." @keyup.enter="send()" />
         <button class="send" aria-label="发送" :disabled="sending" @click="send()">↑</button>
       </div>
     </div>
@@ -186,6 +185,7 @@ onActivated(scroll)
 </template>
 
 <style scoped>
+.answer-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat { display: flex; height: 100vh; height: 100dvh; min-height: 0; flex-direction: column; background: #f3f6fb; }
 .chat-bar { position: sticky; top: 0; z-index: 5; display: flex; height: 50px; flex: 0 0 50px; align-items: center; gap: 9px; padding: 0 15px; border-bottom: 1px solid #e8edf4; background: #fff; color: #30455f; font-size: 15px; font-weight: 650; }
 .back { display: grid; width: 34px; height: 34px; place-items: center; padding: 0 0 3px; border: 0; border-radius: 50%; background: #f5f7fb; color: #315da7; font-size: 25px; line-height: 1; }

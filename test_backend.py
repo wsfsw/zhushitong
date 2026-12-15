@@ -28,10 +28,9 @@ class FakeModel(BaseHTTPRequestHandler):
         assert self.headers["Authorization"]=="Bearer local-test"
         assert payload["model"]=="mock"
         calls.append(payload)
-        evidence=json.loads(payload["messages"][1]["content"])["证据"]
-        if self.server.corrupt:
-            evidence["事实"]={"地点":"编造窗口"}
-        reply={"choices":[{"message":{"content":json.dumps(evidence)}}]}
+        text=payload["messages"][-1]["content"]
+        output=dict(kind="guide",question="在读证明去哪办" if text=="接着说" else text,answer="编造窗口" if self.server.corrupt else self.server.location)
+        reply={"choices":[{"message":{"content":json.dumps(output)}}]}
         self.send_response(200)
         self.send_header("Content-Type","application/json")
         self.end_headers()
@@ -87,19 +86,28 @@ def exercise(c,model):
     assert not calls
     os.environ["ZST_LLM"]="1"
     assert ask("查成绩")["status"]=="拒答" and not calls
-    with patch.object(server.review,"general_answer",return_value=("general","列表可以修改。")) as general:
-        assert ask("Python列表在哪里创建",history=history)["status"]=="通用回答"
-        assert ask("申请缓考")["needs_college"]
-        assert ask("帮我查成绩")["status"]=="拒答"
-        general.assert_called_once_with("Python列表在哪里创建")
-    with patch.object(server.review,"general_answer",return_value=("general","珠科教务处在虚构窗口")):
-        assert "虚构窗口" not in ask("随便说点什么")["answer"]
+    general=dict(kind="general",question="Python",answer="列表可以修改。",topic="")
+    with patch.object(server.review,"draft",return_value=general) as model_call:
+        with patch.object(server,"select",side_effect=AssertionError("通用回答不应查询指南")):
+            assert ask("Python列表在哪里创建",history=history)["status"]=="通用回答"
+            assert ask("如何设计校园管理系统")["answer"]==general["answer"]
+        assert model_call.call_count==2
+        assert ask("帮我查成绩")["status"]=="拒答" and model_call.call_count==2
+        general["answer"]="珠科教务处在虚构窗口"
+        assert "虚构窗口" not in ask("随便说点什么")["reply"]
+    model.location=detail["sections"][1]["content"][0]
+    turns=[dict(question=f"第{i}轮",response=f"回复{i}") for i in range(30)]
+    turns[2]["question"]="我的学号是12345678"
+    assert ask("接着说",conversation=turns)["answer"]==detail["sections"][1]["content"][0]
+    sent=calls.pop()["messages"]
+    assert sent[1]["content"]=="第0轮" and sent[-2]["content"]=="回复29"
+    assert "12345678" not in str(sent)
     good=ask("在读证明在哪办")
     assert good["model"]=="审核通过",(good,len(calls))
     model.corrupt=True
     result=ask("在读证明在哪办")
-    assert len(calls)==3 and "编造窗口" not in str(result) and "审核未通过" in result["model"]
-    print("本地 OpenAI 兼容 HTTP 通过，篡改拦截及重试通过")
+    assert len(calls)==2 and "编造窗口" not in str(result) and result["answer"]==model.location and result["model"]=="知识库核对"
+    print("本地 OpenAI 兼容 HTTP 通过，模型一致与冲突核对通过")
     os.environ["ZST_LLM"]="0"
     assert c.get("/admin/history").status_code==401
     c.headers["Authorization"]="Bearer "+os.environ["ZST_ADMIN_TOKEN"]

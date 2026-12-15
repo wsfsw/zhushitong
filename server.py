@@ -8,10 +8,8 @@ import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
-from time import monotonic
 
 from database import ROOT, Store, encode
-import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -204,7 +202,7 @@ def root():
 
 
 def enabled():
-    return os.getenv("ZST_LLM") == "1" and bool(os.getenv("DEEPSEEK_API_KEY") and os.getenv("DEEPSEEK_MODEL"))
+    return os.getenv("ZST_LLM","1") == "1" and bool(os.getenv("DEEPSEEK_API_KEY"))
 
 
 @app.get("/health")
@@ -453,11 +451,17 @@ class Turn(Input):
     item: str = ITEM
 
 
+class Exchange(Input):
+    question: str = Field(min_length=1,max_length=4000)
+    response: str = Field(min_length=1,max_length=12000)
+
+
 class Ask(Input):
+    conversation: list[Exchange] = Field(default_factory=list,max_length=30)
     guide_id: str | None = None
-    text: str = Field(min_length=1,max_length=500)
+    text: str = Field(min_length=1,max_length=4000)
     school: str = Field(default="",max_length=48)
-    history: list[Turn] = Field(default_factory=list,max_length=3)
+    history: list[Turn] = Field(default_factory=list,max_length=30)
     material: str = Field(default="",max_length=80)
 
 
@@ -493,27 +497,6 @@ def similarity(text):
     left, right = encode(text), encode("在读证明")
     denominator = math.hypot(*left) * math.hypot(*right)
     return sum(a*b for a,b in zip(left,right))/denominator if denominator else 0
-
-
-def model_answer(row,g,key):
-    evidence={"来源":g.source.title+" "+g.source.clause,"事项":ITEM,"学院":row["scope"],
-              "版本":row["revision"],"事实":{key:facts(g)[key]}}
-    if g.source.document_id:
-        evidence["来源"]+=" 原文："+g.source.evidence[key]
-    deadline = monotonic()+12
-    for retry in (False,True):
-        remaining = deadline-monotonic()
-        if remaining<=0:
-            break
-        try:
-            result = review.generate(ITEM+"的"+key,evidence,retry,remaining)
-        except httpx.HTTPError:
-            return "网络异常，已使用模板"
-        except (ValueError,TypeError,KeyError,IndexError):
-            continue
-        if monotonic()<=deadline and review.verified(result,evidence):
-            return "审核通过"
-    return "审核未通过，已使用模板"
 
 
 @app.post("/ask")
@@ -565,7 +548,73 @@ def consultation(q, college, row, result=None):
     return result
 
 
+# Strong local signals prevent a model routing mistake from overriding school facts.
+LOCAL = re.compile(r"珠海科技学院|珠科|zcst|吉珠|我校|本校|咱校|我们学校|在读证明|在校生?证明|开证明|学籍证明",re.I)
+SENSITIVE = re.compile(r"sk-[a-z0-9]{12}|[\w.+-]+@[\w.-]+\.|(?<!\d)1[3-9]\d{9}|\d{17}[\dx]|(?:学号|身份证号?|密码|手机号)\s*[:：是为]?\s*[a-z0-9]{4,}",re.I)
+PERSONAL = re.compile(r"查.{0,6}(成绩(?!单)|绩点|学籍|学号)|我的.{0,6}(成绩(?!单)|绩点|进度|学籍(?!证明)|学号)|审核通过了吗|到哪一步")
+
+
 def answer(q:Ask):
+    if q.guide_id not in (None,GUIDE_ID):
+        raise HTTPException(404,"事项不存在")
+    text=re.sub(r"\s+","",q.text)
+    if SENSITIVE.search(text) or PERSONAL.search(text):
+        return refuse(q,"B")
+    if not enabled():
+        return local_answer(q)
+
+    context=[]
+    remaining=32000
+    for turn in reversed(q.conversation):
+        if SENSITIVE.search(turn.question) or SENSITIVE.search(turn.response) or PERSONAL.search(turn.question):
+            continue
+        remaining-=len(turn.question)+len(turn.response)
+        if remaining<0:
+            break
+        context.append(turn)
+    previous=q.history[-1].item if q.history and not context else ""
+    draft=review.draft(q.text, reversed(context), previous if previous in (ITEM,"学校信息") else "")
+    if not draft:
+        return local_answer(q)
+
+    kind, candidate = draft["kind"], draft["answer"]
+    known_college=next((name for name in CONTACTS if name in text),None)
+    explicit=bool(q.guide_id or q.material or LOCAL.search(text) or known_college)
+    if kind in ("general","clarify") and candidate and not explicit and not LOCAL.search(candidate):
+        return dict(status="通用回答" if kind=="general" else "请补充",
+                    answer=candidate,model="DeepSeek",sections=[],history=[])
+
+    # Resolve pronouns with the model, but never use model-generated text as evidence.
+    resolved=draft["question"][:4000] or q.text
+    if kind=="profile":
+        profile=school_profile.lookup(text,q.history,CONTACTS)
+        if profile is None and not school_profile.SERVICE.search(text) and not known_college:
+            profile=school_profile.lookup(resolved,[],CONTACTS)
+            if profile is None and draft["topic"] in school_profile.FACTS:
+                profile=school_profile.render([draft["topic"]])
+        result=profile or local_answer(q)
+    else:
+        query=q
+        if kind in ("guide","campus") and not explicit and not PERSONAL.search(resolved):
+            query=q.model_copy(update={"text":resolved})
+        result=local_answer(query)
+        if result["status"]=="暂不可用" and kind in ("campus","guide"):
+            college=next((n for n in CONTACTS if n in resolved),None)
+            row,_=select(college or q.school)
+            result=consultation(q,college,row)
+    fact=result.get("answer","")
+    def normalize(s):
+        return re.sub(r"\s+","",s).removeprefix("您好，").rstrip("。")
+    if fact and candidate and result["status"] in ("学校信息","有效") and normalize(candidate)==normalize(fact):
+        result.update(model="审核通过",answer=candidate)
+    else:
+        result["model"]="知识库核对" if candidate else "知识库补充"
+    return result
+
+
+
+
+def local_answer(q:Ask):
     if q.guide_id not in (None,GUIDE_ID):
         raise HTTPException(404,"事项不存在")
     text = re.sub(r"\s+", "", q.text)
@@ -600,10 +649,6 @@ def answer(q:Ask):
             and school_profile.NAMES.search(text.lower()) and not school_profile.SERVICE.search(text)
             and not re.search("学院|申请|手续|咨询|办理|时间|政策|规定|电话|费用",text)):
 
-        if enabled():
-            kind, topic = review.general_answer(q.text)
-            if kind=="profile" and topic in school_profile.FACTS:
-                return school_profile.render([topic])
         return school_profile.clarify("暂时没有找到明确的学校资料。请问您想了解学校概况、招生信息，还是具体的办事事项？")
     if not guide_query and (matches or other_service or (CAMPUS.search(text) and not related)):
         return consultation(q, college, row)
@@ -620,16 +665,7 @@ def answer(q:Ask):
         if result["status"] in (UNKNOWN, "已过期"):
             return consultation(q, college, row, result)
         return result
-    if not enabled():
-        return dict(status="暂不可用",sections=[],answer="通用问答暂未启用，请稍后再试。",history=[])
-    kind, content = review.general_answer(q.text)
-    if kind=="profile" and content in school_profile.FACTS:
-        return school_profile.render([content])
-    if kind=="campus" or CAMPUS.search(content) or any(term in content for term in body.get("aliases", [])):
-        return consultation(q, college, row)
-    if kind!="general" or re.search(r"\d{3,4}[- ]?\d{7,8}|https?://",content):
-        return dict(status="暂不可用",sections=[],answer="暂时无法可靠回答这个问题，请稍后再试。",history=[])
-    return dict(status="通用回答",model="DeepSeek",answer=content,sections=[],history=[])
+    return dict(status="暂不可用",sections=[],answer="抱歉，DeepSeek 暂时不可用，请稍后再试。",history=q.history)
 
 
 def guide_answer(q, text, row):
@@ -658,7 +694,7 @@ def guide_answer(q, text, row):
         return dict(status="请选择事项",options=[ITEM],confidence=confidence)
     result=card(row)
     turn=Turn(scope=row["scope"],version=row["revision"])
-    result.update(history=[*q.history[-2:],turn],score=score,confidence=confidence,model="模板")
+    result.update(history=[*q.history[-29:],turn],score=score,confidence=confidence,model="模板")
     if previous and previous!=turn:
         result.update(status="请确认新版指南",notice="适用范围或版本已变，请先核对最新指南。")
         return result
@@ -700,10 +736,6 @@ def guide_answer(q, text, row):
         result["citation"]=dict(document_id=g.source.document_id,page=hit["page"],
                                 chunk=hit["seq"],quote=quote,version=row["revision"])
     result["answer"]=facts(g)[key]
-    if enabled():
-        result["model"]=model_answer(row,g,key)
-        if result["model"]=="审核通过":
-            result["notice"]+="内容由模型生成，事实以来源为准。"
     if select(q.school)[0]!=row or card(row)["status"]!="有效":
         return dict(status=UNKNOWN,notice="指南已变化，请重新查询。")
     return result
