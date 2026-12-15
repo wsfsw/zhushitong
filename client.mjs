@@ -86,8 +86,10 @@ export function createClient(base = globalThis.location?.origin || '', storage =
     if (result.ok && current === generation) {
       const data = result.data
       if (data.history) history = data.history.slice(-30)
-      if (data.reply && !['拒答','暂不可用'].includes(data.status)) {
-        conversation.push({question:text, response:data.reply.slice(0,12000)})
+      // During a model outage keep only the recognized course, not the failed request.
+      const question = data.status === '暂不可用' ? data.course_hint : text
+      if (data.reply && question && data.status !== '拒答') {
+        conversation.push({question, response:data.reply.slice(0,12000)})
         let size = conversation.reduce((n,t) => n + t.question.length + t.response.length, 0)
         while (conversation.length > 30 || size > 32000) {
           const t = conversation.shift()

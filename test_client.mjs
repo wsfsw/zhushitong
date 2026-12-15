@@ -31,6 +31,12 @@ assert.equal((await again.checklist(guide)).data.materials.student_card,'已准�
 assert.equal((await client.ask('在读证明怎么开')).data.status,'有效')
 assert.equal((await client.ask('查绩点')).data.status,'拒答')
 assert.equal((await client.ask('那要带照片吗')).data.status,'待核验')
+client.resetConversation()
+assert.equal((await client.ask('我想学 Python，什么是列表？')).data.course_hint,'Python')
+await client.ask('举一个简单的例子。')
+assert.match((await client.ask('我们学校有这门课吗？')).data.reply,/Python/)
+client.resetConversation()
+assert.doesNotMatch((await client.ask('我们学校有这门课吗？')).data.reply,/Python/)
 assert.equal((await client.request('/notices/unknown')).status,404)
 globalThis.fetch=async()=>{throw Error('offline')}
 const cached=await again.guide()

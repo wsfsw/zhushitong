@@ -156,6 +156,16 @@ def publish(db, scope, base, guide):
     return row
 
 
+def original_demo(row):
+    # Compare all seeded values except the two dates previously assigned at startup.
+    if not row or row.get("revoked") or row["revision"] != 1 or not row.get("body"):
+        return False
+    body = Guide(**row["body"]).model_dump(mode="json")
+    body.pop("updated")
+    body["source"].pop("published")
+    return hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest() == "4cb023b55b046c07aad4117a0fb2c7c0fa8ecdac0671cb2a92d15a8daf8f63e2"
+
+
 @asynccontextmanager
 async def lifespan(api):
     db = Store(api.state.path)
@@ -169,10 +179,12 @@ async def lifespan(api):
                     raise RuntimeError("数据库模式不符，请使用独立目录")
                 if previous["body"]:
                     break
-        if api.state.demo and not existing:
+        if api.state.demo and (not existing or (
+                set(existing)=={COMMON} and original_demo(get(COMMON)))):
+
             sample = Guide.model_validate_json((ROOT/"example.json").read_text("utf-8-sig"))
-            sample.updated = sample.source.published = now().date()
-            publish(db, COMMON, 0, sample)
+            sample.updated = now().date()
+            publish(db, COMMON, 1 if existing else 0, sample)
         yield
     finally:
         db.close()
@@ -281,7 +293,7 @@ def card(row):
         status = UNKNOWN
     elif now().date()>end:
         status = "已过期"
-    notice = "演示数据，仅用于测试。" if g.demo else ""
+    notice = "演示指引。教务处官网可核对咨询电话，具体材料和受理方式请致电确认。" if g.demo else ""
     if status != "有效":
         notice += f"先确认再前往。{g.contact}。以下为以往流程。"
     return dict(item=ITEM,id=GUIDE_ID,source_id=GUIDE_ID,department=g.department,scope=row["scope"],version=row["revision"],
@@ -487,7 +499,7 @@ def intent(text):
     for key,pattern in [("照片","照片|相片|证件照"),("电子证件","电子学生证|电子版|电子证件"),
                         ("费用","收费|费用|多少钱"),("代办","代办|代领"),("时长","多久|多长时间|几天|几分钟"),
                         ("地点","地点|在哪|去哪|哪里|几楼|窗口"),("时间","时间|几点|周末|工作日"),
-                        ("材料","材料|带什么|需要什么|学生证"),("流程","步骤|流程|怎么办|怎么开")]:
+                        ("材料","材料|带什么|需要什么|准备什么|学生证"),("流程","步骤|流程|怎么办|怎么开")]:
         if re.search(pattern,text):
             return key
     return None
@@ -504,6 +516,10 @@ def ask(q:Ask,request:Request):
     token=request.headers.get("X-Session")
     owner=features.token_owner(app.state.db,token) if token else None
     result=answer(q)
+    if result["status"] == "暂不可用":
+        topic = COURSE_TOPIC.search(q.text)
+        if topic:
+            result["course_hint"] = topic[0]
     # Keep quoted facts and the audited answer intact for API consumers.
     message = result.get("answer") or result.get("message") or result.get("notice")
     if not message and result["status"]=="请选择事项":
@@ -537,10 +553,14 @@ def consultation(q, college, row, result=None):
                 info = "当前指南中的联系方式待核验，请向辅导员确认。"
             else:
                 info = guide.answers[field]
+        if info == CONTACTS[college] and "（" in info and "学工办" in info:
+            info += "括号内为教学办地点。"
+        if STUDENT_OFFICE.search(q.text) and not STUDENT_OFFICE.search(info) and "教学办" in info:
+            info = "暂未收录学工办电话。您可以先向教学办询问学工办的联系方式。" + info
         message = college + "：" + info
         result["college"] = college
     prefix = result.get("answer") or result.get("notice") or ""
-    if not prefix and not (college and re.search(r"电话|联系|咨询|办公室",q.text) or q.text.strip()==college):
+    if not prefix and not (college and (re.search(r"电话|联系|咨询|办公室|学工办|教学办",q.text) or re.fullmatch(r"(?:我是)?"+college+r"(?:的学生|的)?",q.text.strip(" 。！？")))):
         prefix = "现有指南没有明确说明这项规定。"
     result.update(answer=prefix+message,contact=message)
     result.setdefault("sections", [])
@@ -554,12 +574,139 @@ SENSITIVE = re.compile(r"sk-[a-z0-9]{12}|[\w.+-]+@[\w.-]+\.|(?<!\d)1[3-9]\d{9}|\
 PERSONAL = re.compile(r"查.{0,6}(成绩(?!单)|绩点|学籍|学号)|我的.{0,6}(成绩(?!单)|绩点|进度|学籍(?!证明)|学号)|审核通过了吗|到哪一步")
 
 
+# Routing depends on the user's question. Model output may not declare itself trusted.
+OFFICIAL = re.compile(
+    r"教务处|教务科|教学办|学工办|辅导员|缓考|补考|转专业|选课|休学|退学|学籍|成绩单|学生证|"
+    r"校训|校址|学校代码|院校代码|学校标识码|招生代码|国标代码|报考代码|高考志愿|填报志愿|"
+    r"二级学院|校历|校车|奖学金|校园卡|学校.{0,12}(电话|公办|民办|地址|规定|手续)|"
+    r"学院.{0,10}(电话|联系|课程|选修|地址|手续|规定)|0756[- ]?\d{7}|zcst\.edu\.cn", re.I)
+STUDY = re.compile(r"学习计划|学习路线|怎么学|想学|如何学|从哪.{0,4}开始|入门|学习建议|自学|学习方法")
+UNREACHABLE = re.compile(r"打不通|联系不上|无人接听|没人接|没接通|未接通|不接电话")
+DRAFT_MESSAGE = re.compile(r"组织.{0,8}(语言|说|话)|怎么(跟|和|向).{0,8}(说|问|沟通)|帮我写.{0,8}(消息|短信|咨询|邮件)|话术")
+
+
+STUDENT_OFFICE = re.compile(r"学工办|学生工作办公室|学生工作办")
+OWN_COLLEGE = re.compile(r"(?:我们|咱们|咱|我所在的?|本人所在的?|本|我|转出|原)(?:学院|院(?!校))")
+TARGET_COLLEGE = re.compile(r"(?:转入|目标|接收|想转去的)学院")
+TRANSFER_TO = re.compile(r"(?:转到|转入|转去|转至|转专业到|转专业去)(" +
+                         "|".join(map(re.escape, CONTACTS)) + ")")
+COURSE_TOPIC = re.compile(r"Python|JavaScript|Java|C\+\+|人工智能|机器学习|数据结构|高等数学|线性代数|数据库|程序设计",re.I)
+
+
+def course_question(q,text,college):
+    # Use the student's words for the subject, never a model-suggested course.
+    topic = None
+    for line in [text, *(turn.question for turn in reversed(q.conversation[-6:]))]:
+        if SENSITIVE.search(line) or PERSONAL.search(line):
+            continue
+        named = re.search(r"《([^《》]{1,30})》",line)
+        match = COURSE_TOPIC.search(line)
+        if named or match:
+            topic = named[1] if named else match[0]
+            break
+        if line != text and (OFFICIAL.search(line) or "学院" in line):
+            break
+    if not topic:
+        return school_profile.clarify("请问您想了解哪门课？请告诉我课程名称和所在学院。")
+    row,_ = select(college or "")
+    return consultation(q,college,row,dict(status="待咨询",history=q.history,
+        answer=f"现有资料无法确认是否开设{topic}相关课程，建议向学院教学办核实。"))
+
+
+def recent_college(q):
+    if q.school in CONTACTS:
+        return q.school
+    for turn in reversed(q.conversation):
+        target = TRANSFER_TO.search(re.sub(r"\s+", "", turn.question))
+        if target:
+            return target[1]
+        name=next((n for n in CONTACTS if n in turn.question),None)
+        if name:
+            return name
+    return None
+
+
+def referenced_college(q,text,current,own):
+    if current:
+        return current
+    if TARGET_COLLEGE.search(text):
+        for turn in reversed(q.conversation):
+            match = TRANSFER_TO.search(re.sub(r"\s+", "", turn.question))
+            if match:
+                return match[1]
+        return None
+    if OWN_COLLEGE.search(text):
+        return own
+    return recent_college(q)
+
+
+def student_college(q):
+    for turn in reversed(q.conversation):
+        line = re.sub(r"\s+", "", turn.question)
+        for name in CONTACTS:
+            if re.search(r"(?:我是|我在|就读于?)"+name, line) or line.strip("。！？")==name:
+                return name
+    return q.school if q.school in CONTACTS else None
+
+
+def followup_reply(q,text):
+    recent=[t.question for t in q.conversation[-6:]]
+    subject=next((s for line in [text,*reversed(recent)] for s in
+                  ("缓考","转专业","在读证明","选课","奖学金") if s in line),None)
+    current=next((n for n in CONTACTS if n in text),None)
+    own=student_college(q)
+    college=referenced_college(q,text,current,own)
+    target = TRANSFER_TO.search(text)
+    if target and re.search("咨询|联系|找谁|问谁|电话|教学办|学工办",text) and not DRAFT_MESSAGE.search(text):
+        destination = target[1]
+        row,_ = select(destination)
+        return consultation(q,destination,row,dict(status="待咨询",history=q.history,
+            answer="关于转入"+destination+"的要求，您可以先咨询该学院教学办。"))
+    if ((re.search("学校|珠科|学院|本校|我校|校内",text) or OWN_COLLEGE.search(text))
+            and re.search("有|开设|开不开|开了|开这",text)
+            and (re.search("这门课|那门课|这类课|相关的?课程",text)
+                 or ("《" in text and "》" in text)
+                 or (COURSE_TOPIC.search(text) and re.search("课|开设",text)))):
+        return course_question(q,text,college if TARGET_COLLEGE.search(text) else current or own)
+    if re.search("记得.*学院|我是哪个学院",text):
+        if own:
+            return dict(status="对话回顾",sections=[],history=q.history,answer="您之前提到自己就读于"+own+"。")
+        return school_profile.clarify("请问您目前就读于哪个学院？")
+    if subject and DRAFT_MESSAGE.search(text):
+        intro="我是"+own+"的学生。" if own else ""
+        extra="如果是因病申请，请问需要提供医院证明吗？" if subject=="缓考" else ""
+        return dict(status="咨询话术",sections=[],history=q.history,
+                    answer=f"可以这样问老师：老师您好！{intro}我想咨询{subject}的办理流程、所需材料及截止时间。{extra}谢谢老师！")
+    if UNREACHABLE.search(text) and (subject or "教务" in text or "电话" in text or q.history):
+        row,_=select(college or "")
+        return consultation(q,college,row,dict(status="待咨询",answer="如果暂时未接通，可以联系所在学院教学办公室。"))
+    if subject=="缓考" and re.search("医院证明|诊断证明|病历|就诊证明",text):
+        row,_=select(college or "")
+        return consultation(q,college,row,dict(status="待咨询",answer="目前无法核实因病缓考是否必须提供医院证明，请向学院确认。"))
+    if re.search("教务处|教务科",text) and re.search("电话|联系|号码",text) and not current:
+        row,_=select(q.school)
+        if row and card(row)["status"]=="有效":
+            return dict(status="咨询方式",sections=[],history=q.history,answer=row["body"]["contact"])
+        return school_profile.clarify("请在学校教务处官网核对最新联系方式。")
+    if (STUDENT_OFFICE.search(text) or re.search("教学办|我们学院|本学院|我院|学院电话",text)) and not STUDY.search(text):
+        row,_=select(college or "")
+        return consultation(q,college,row)
+    if "志愿" in text and re.search("哪个|代码|编码",text):
+        return school_profile.render(["招生代码"])
+    return None
+
+
+
+
 def answer(q:Ask):
     if q.guide_id not in (None,GUIDE_ID):
         raise HTTPException(404,"事项不存在")
     text=re.sub(r"\s+","",q.text)
     if SENSITIVE.search(text) or PERSONAL.search(text):
         return refuse(q,"B")
+    followup=followup_reply(q,text)
+    if followup:
+        return followup
     if not enabled():
         return local_answer(q)
 
@@ -579,14 +726,23 @@ def answer(q:Ask):
 
     kind, candidate = draft["kind"], draft["answer"]
     known_college=next((name for name in CONTACTS if name in text),None)
-    explicit=bool(q.guide_id or q.material or LOCAL.search(text) or known_college)
-    if kind in ("general","clarify") and candidate and not explicit and not LOCAL.search(candidate):
-        return dict(status="通用回答" if kind=="general" else "请补充",
+    study=bool(STUDY.search(text) and not OFFICIAL.search(text) and not LOCAL.search(text))
+    guide_follow=bool(q.history and q.history[-1].item==ITEM and
+                      (intent(text) or re.search("要带|需要|准备|能否|可以吗",text)) and
+                      not re.search("Python|编程|算法|如何设计",text,re.I))
+    explicit=bool(q.guide_id or q.material or LOCAL.search(text) or OFFICIAL.search(text)
+                  or (known_college and not study) or (guide_follow and not study))
+    unsafe_claim=LOCAL.search(candidate) or OFFICIAL.search(candidate) or any(
+        name in candidate and name not in text for name in CONTACTS)
+    if candidate and not explicit and not unsafe_claim and (kind in ("general","clarify") or study):
+        return dict(status="请补充" if kind=="clarify" else "通用回答",
                     answer=candidate,model="DeepSeek",sections=[],history=[])
+    if unsafe_claim and not explicit and kind in ("general","clarify"):
+        return school_profile.clarify("暂时无法核实相关校内信息，请说明您想了解的具体事项。")
 
     # Resolve pronouns with the model, but never use model-generated text as evidence.
     resolved=draft["question"][:4000] or q.text
-    if kind=="profile":
+    if kind=="profile" and not known_college and not school_profile.SERVICE.search(text):
         profile=school_profile.lookup(text,q.history,CONTACTS)
         if profile is None and not school_profile.SERVICE.search(text) and not known_college:
             profile=school_profile.lookup(resolved,[],CONTACTS)
@@ -638,7 +794,7 @@ def local_answer(q:Ask):
     scoped_text = text.replace(college, "") if college else text
     exact = any(a in scoped_text for a in body.get("aliases", []))
     specific = any(a in scoped_text for a in body.get("answers", []))
-    related = any(a in scoped_text for a in body.get("keywords", []))
+    related = any(a in scoped_text for a in body.get("keywords", []) if a not in ("珠海科技学院","教务处","教务科"))
     follow = q.history and q.history[-1].item == ITEM and (
         intent(text) or q.material or re.search("盖章|邮寄|预约|复印件|代领",text)
     ) and len(text)<=22 and not CAMPUS.search(text.replace("学生证", "")) and not re.search("[a-zA-Z]|编程|数学|算法|烹饪",text)
@@ -736,6 +892,8 @@ def guide_answer(q, text, row):
         result["citation"]=dict(document_id=g.source.document_id,page=hit["page"],
                                 chunk=hit["seq"],quote=quote,version=row["revision"])
     result["answer"]=facts(g)[key]
+    if key=="材料" and g.demo and not g.source.document_id and all(m.required is None for m in g.materials.values()):
+        result["answer"]="您可以提前准备"+result["answer"]+"等信息。具体需要哪些材料，请向教务处确认。"
     if select(q.school)[0]!=row or card(row)["status"]!="有效":
         return dict(status=UNKNOWN,notice="指南已变化，请重新查询。")
     return result

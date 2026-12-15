@@ -132,7 +132,7 @@ def draft(question, conversation, previous_item=""):
         "只输出 JSON 对象，包含 kind、question、answer 和 topic 字段。"
         "question 是结合上下文补全的独立问句，不得添加未提及的前提。"
         "与本校无关（包括学习、编程、写作、其他学校、一般大学生活）kind=general，"
-        "answer 直接完整回答用户的问题，保留代码和换行，不提本校。"
+        "学院名称仅作自我介绍时仍按general回答学习规划，勿重复学院名称、校内规定或联系方式。answer 直接完整回答用户的问题，保留代码和换行，不提本校。"
         "本校即珠科或ZCST。仅本校概况 kind=profile，topic 选自："
         + "、".join(school_profile.FACTS) +
         "。本校在读证明 kind=guide，其他本校具体业务及联系信息 kind=campus。"

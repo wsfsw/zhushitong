@@ -36,6 +36,8 @@ def lookup(question, history, colleges):
     previous = history and history[-1].item=="学校信息"
     if re.search("身份证|学号|密码|手机号|邮箱|@|查成绩",text) or SERVICE.search(text) or any(c in text for c in colleges):
         return None
+    if school and re.search("公办|民办|公立|私立",text) and not re.search("排名|软科|其他大学",text):
+        return render(["性质"])
     if (OTHER.search(rest) or re.search(r"[一-龥]{2,}学院",rest) and not re.search("几个|二级|多少|创新创业|学院数",rest)) and "吉林大学珠海学院" not in text:
         return None
     if re.search(r"(?<!\d)(?!4144013684(?!\d)|519041(?!\d))\d{6,}",text):
