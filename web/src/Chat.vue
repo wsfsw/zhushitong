@@ -34,7 +34,7 @@ async function send(value) {
   const r = await api.ask(q)
   sending.value = false
   if (!r.ok) {
-    messages.value.push({ role: 'bot', kind: 'error', text: r.error })
+    messages.value.push({ role: 'bot', kind: 'error', text: "抱歉，" + r.error })
   } else if (r.data.status === '拒答') {
     messages.value.push({ role: 'bot', kind: 'refuse', data: r.data })
   } else if (Array.isArray(r.data.sections)) {
@@ -43,7 +43,7 @@ async function send(value) {
     messages.value.push({
       role: 'bot',
       kind: 'error',
-      text: r.data.notice || r.data.message || `暂时无法回答（${r.data.status || '未知状态'}）`,
+      text: r.data.reply || r.data.notice || r.data.message || `暂时无法回答（${r.data.status || '未知状态'}）`,
     })
   }
   messages.value = messages.value.slice(-6)
@@ -110,7 +110,7 @@ onActivated(scroll)
       <div v-if="!messages.length" class="welcome">
         <span class="welcome-avatar"><i></i><i></i></span>
         <p class="welcome-title">有什么可以帮你？</p>
-        <p class="welcome-sub">只回答公开的办事流程，不查个人数据。当前为演示数据。</p>
+        <p class="welcome-sub">校内事项优先查指南，通用问题由 DeepSeek 回答。请勿输入个人信息。</p>
       </div>
 
       <template v-for="(m, i) in messages" :key="i">
@@ -122,18 +122,22 @@ onActivated(scroll)
 
         <div v-else-if="m.kind === 'refuse'" class="msg bot">
           <div class="card refuse">
-            <p class="refuse-title">没有找到明确依据</p>
-            <p class="line">{{ m.data.message }}</p>
+            <p class="refuse-title">温馨提示</p>
+            <p class="line">{{ m.data.reply || m.data.message }}</p>
             <p class="line muted">{{ m.data.contact }}</p>
           </div>
         </div>
 
         <div v-else class="msg bot">
           <div class="card answer">
-            <div v-if="m.data.status && m.data.status !== '有效'" class="degrade">
+            <div v-if="m.data.sections.length && m.data.status !== '有效'" class="degrade">
               信息待核验：出发前请向主管窗口确认。
             </div>
-            <p v-if="m.data.answer" class="answer-copy">{{ m.data.answer }}</p>
+            <p v-if="m.data.reply || m.data.answer || m.data.notice" class="answer-copy">{{ m.data.reply || m.data.answer || m.data.notice }}</p>
+            <p v-for="source in m.data.sources" :key="source.title" class="line muted">
+              来源：<a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}</a>
+              <span v-else>{{ source.title }}</span>
+            </p>
             <div v-for="(sec, j) in m.data.sections" :key="j" class="part">
               <p class="part-title">{{ sec.title }}</p>
 
@@ -154,14 +158,14 @@ onActivated(scroll)
                 <details class="source">
                   <summary>{{ sec.content?.title || '查看来源原文' }} · 更新于 {{ sec.updated || '待核验' }}</summary>
                   <p class="quote">{{ sec.content?.quote || '来源原文待核验' }}</p>
-                  <p v-if="sec.content?.url" class="source-link">原文链接（占位）：{{ sec.content.url }}</p>
+                  <p v-if="sec.content?.url" class="source-link">原文链接：{{ sec.content.url }}</p>
                 </details>
                 <button class="copy-source" @click="copySource(m.data, i)">复制来源</button>
                 <p class="copy-message" aria-live="polite">{{ copyMessages[i] }}</p>
               </template>
             </div>
 
-            <p class="statement">{{ m.data.sections.find(s => s.statement)?.statement }}</p>
+            <p v-if="m.data.sections.length" class="statement">{{ m.data.sections.find(s => s.statement)?.statement }}</p>
           </div>
         </div>
       </template>

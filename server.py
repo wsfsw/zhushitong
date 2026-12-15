@@ -22,6 +22,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 from typing import Annotated
 import review
+import school_profile
 import features
 import retrieval
 
@@ -461,7 +462,7 @@ class Ask(Input):
 
 
 REFUSALS = {
-    "A":"这个问题在现有公开指南里没有找到明确规定。为避免误导，我不做推测。你可以查看在读证明办理指南，或直接联系教务窗口。",
+    "A":"这个问题在现有公开指南里没有找到明确规定。为避免误导，我暂时无法确认。您可以查看在读证明办理指南，或直接联系教务窗口。",
     "B":"这涉及个人成绩或学籍信息，不在本助手的处理范围内，也无法查询办理进度。请到教务系统或窗口办理，这里只提供公开流程说明。",
     "C":"这不是校内办事问题，我帮不上，建议使用通用搜索。"
 }
@@ -520,32 +521,127 @@ def ask(q:Ask,request:Request):
     token=request.headers.get("X-Session")
     owner=features.token_owner(app.state.db,token) if token else None
     result=answer(q)
+    # Keep quoted facts and the audited answer intact for API consumers.
+    message = result.get("answer") or result.get("message") or result.get("notice")
+    if not message and result["status"]=="请选择事项":
+        message = "请问您想了解的是在读证明办理吗？"
+    if message:
+        result["reply"] = message if message.startswith(("您好","请问您","抱歉","不客气")) else "您好，" + message
     features.track(app.state.db,result,owner,intent(q.text) or "其他")
+    return result
+
+
+CONTACTS = json.loads((ROOT / "college_contacts.json").read_text(encoding="utf8"))
+CAMPUS = re.compile(
+    r"珠科|珠海科技|本校|学校|我校|学院|本院|我院|我们院|辅导员|教务|学工办|校园|校内|校区|校历|"
+    r"在读证|在校证|学籍|请假|图书馆|缓考|奖学金|报修|学费|宿舍|转专业|选课|借书|奖助|一卡通|"
+    r"交换生|补考|重修|保研|毕业审核|学分|四六级|考勤|评优|办事|学生证|开证明|办证明|食堂|校车|"
+    r"校方|校门|校医|校规|迎新|新生报到|教室|饭堂|学工|办事大厅|教学办|成绩单|校外住宿|校运会|zcst|zhuhai college|campus|university", re.I)
+PRIVATE = re.compile(r"成绩(?!单)|查.{0,6}成绩|我的成绩|学号|身份证(?!明)|我的.{0,6}进度|我的学籍(?!证明)|查学籍|手机号|[0-9]{6}|邮箱|@|绩点|审核通过了吗|到哪一步|密码|sk-", re.I)
+
+
+def consultation(q, college, row, result=None):
+    result = result or dict(status="待咨询", sections=[], code="A")
+    if not college:
+        message = "请问您是哪个学院的？请回复学院全称，我可以为您提供咨询电话。"
+        result["needs_college"] = True
+    else:
+        field = college + "咨询电话"
+        info = CONTACTS[college]
+        if row and field in row["body"]["answers"]:
+            guide = Guide(**row["body"])
+            if card(row)["status"] != "有效" or (guide.source.document_id and field not in guide.source.evidence):
+                info = "当前指南中的联系方式待核验，请向辅导员确认。"
+            else:
+                info = guide.answers[field]
+        message = college + "：" + info
+        result["college"] = college
+    prefix = result.get("answer") or result.get("notice") or ""
+    if not prefix and not (college and re.search(r"电话|联系|咨询|办公室",q.text) or q.text.strip()==college):
+        prefix = "现有指南没有明确说明这项规定。"
+    result.update(answer=prefix+message,contact=message)
+    result.setdefault("sections", [])
+    result.setdefault("history", [])
     return result
 
 
 def answer(q:Ask):
     if q.guide_id not in (None,GUIDE_ID):
         raise HTTPException(404,"事项不存在")
-    text=re.sub(r"\s+","",q.text)
-    if re.search(r"成绩|学号|身份证(?!明)|进度|我的学籍(?!证明)|查学籍|手机号|[0-9]{6}|邮箱|@|绩点|审核通过了吗|到哪一步",text):
-        return refuse(q,"B")
-    if re.search(r"股票|天气|笑话|写诗|菜谱|世界杯|彩票|编程|旅游|做饭|汇率|写代码",text):
-        return refuse(q,"C")
+    text = re.sub(r"\s+", "", q.text)
+    if re.fullmatch(r"(你好|您好|嗨|哈喽|hello|hi|在吗)[呀啊!！?？。]*",text,re.I):
+        return dict(status="问候",answer="您好，我是珠事通。请问您想了解什么？",sections=[],history=q.history)
+    if re.fullmatch(r"(谢谢|多谢|感谢)(你|您|啦|了|呀|啊|!|！|。)*",text):
+        return dict(status="问候",answer="不客气，很高兴能帮到您。",sections=[],history=q.history)
+    profile = school_profile.lookup(text, q.history, CONTACTS)
+    if profile:
+        return profile
+    if PRIVATE.search(text):
+        return refuse(q, "B")
+    matches = [name for name in CONTACTS if name in text]
+    if len(matches)>1:
+        return consultation(q, None, None)
+    college = matches[0] if matches else q.school if q.school in CONTACTS else None
+    if college:
+        q = q.model_copy(update={"school":college})
+    row, error = select(q.school)
+    body = row["body"] if row else {}
+    scoped_text = text.replace(college, "") if college else text
+    exact = any(a in scoped_text for a in body.get("aliases", []))
+    specific = any(a in scoped_text for a in body.get("answers", []))
+    related = any(a in scoped_text for a in body.get("keywords", []))
+    follow = q.history and q.history[-1].item == ITEM and (
+        intent(text) or q.material or re.search("盖章|邮寄|预约|复印件|代领",text)
+    ) and len(text)<=22 and not CAMPUS.search(text.replace("学生证", "")) and not re.search("[a-zA-Z]|编程|数学|算法|烹饪",text)
+    guide_query = (exact or specific or q.guide_id or q.material or follow or
+                   text.rstrip("？?") in QUICK[:3] or re.search("在读证|在校证|学籍证明|开证明",text))
+    other_service = re.search("缓考|奖学金|报修|学费|宿舍|转专业|选课|借书|奖助|一卡通|请假|图书馆|交换生|校园卡|校门|食堂", text)
+    if (not guide_query and not related and not matches and not other_service
+            and school_profile.NAMES.search(text.lower()) and not school_profile.SERVICE.search(text)
+            and not re.search("学院|申请|手续|咨询|办理|时间|政策|规定|电话|费用",text)):
+
+        if enabled():
+            kind, topic = review.general_answer(q.text)
+            if kind=="profile" and topic in school_profile.FACTS:
+                return school_profile.render([topic])
+        return school_profile.clarify("暂时没有找到明确的学校资料。请问您想了解学校概况、招生信息，还是具体的办事事项？")
+    if not guide_query and (matches or other_service or (CAMPUS.search(text) and not related)):
+        return consultation(q, college, row)
+    if guide_query or related or re.search("学生证明|在学证明|在校生证明", text):
+        if error:
+            if error["status"]=="请选择学院":
+                return consultation(q, college, row)
+            fallback = consultation(q, college, row, error)
+            fallback["notice"] = fallback.pop("answer")
+            return fallback
+        result = guide_answer(q, text, row)
+        if result.get("code")=="A":
+            return consultation(q, college, row)
+        if result["status"] in (UNKNOWN, "已过期"):
+            return consultation(q, college, row, result)
+        return result
+    if not enabled():
+        return dict(status="暂不可用",sections=[],answer="通用问答暂未启用，请稍后再试。",history=[])
+    kind, content = review.general_answer(q.text)
+    if kind=="profile" and content in school_profile.FACTS:
+        return school_profile.render([content])
+    if kind=="campus" or CAMPUS.search(content) or any(term in content for term in body.get("aliases", [])):
+        return consultation(q, college, row)
+    if kind!="general" or re.search(r"\d{3,4}[- ]?\d{7,8}|https?://",content):
+        return dict(status="暂不可用",sections=[],answer="暂时无法可靠回答这个问题，请稍后再试。",history=[])
+    return dict(status="通用回答",model="DeepSeek",answer=content,sections=[],history=[])
+
+
+def guide_answer(q, text, row):
     category=next((c for c in CATEGORIES if c in text),None)
-    if re.search(r"图书馆|缓考|校园卡|奖学金|报修|学费|请假|宿舍|转专业|选课|借书|奖助|一卡通",text):
-        return refuse(q,"A",category)
-    row,error = select(q.school)
-    if error:
-        return error
     g=Guide(**row["body"])
-    previous=q.history[-1] if q.history else None
+    previous=q.history[-1] if q.history and q.history[-1].item==ITEM else None
     key=intent(text)
     direct="在读证明" in text
     alias=any(a in text for a in g.aliases)
     keyword=any(a in text for a in g.keywords)
     score=100 if direct else 80 if alias else 60 if keyword else 30 if category=="教务" else 0
-    if text.rstrip("？?") in QUICK[:3] or (q.guide_id and key and not category):
+    if any(field in text for field in g.answers) or text.rstrip("？?") in QUICK[:3] or (q.guide_id and key and not category):
         score=100
     if previous and previous.item==ITEM and (key or q.material) and len(text)<=22 and not score:
         score=100

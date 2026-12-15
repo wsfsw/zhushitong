@@ -62,15 +62,23 @@ def exercise(c,model):
     detail=c.get("/guides/"+services["hot"][0]["id"]).json()
     assert c.get("/sources/"+detail["source_id"]).json()["content"]==detail["sections"][3]["content"]
     assert c.get("/sources/enrollment?version=77").status_code==409
-    assert [ask(**a)["status"] for a in data["quick_actions"]]==["有效","待核验","有效","拒答"]
+    assert [ask(**a)["status"] for a in data["quick_actions"]]==["有效","待核验","有效","待咨询"]
     refusal=ask("帮我查一下我这学期的绩点",history=history)
     assert refusal["history"]==history and refusal["contact"]
     assert ask("那要带照片吗",history=refusal["history"])["status"]=="待核验"
     assert ask("怎么申请交换生")["contact"]
     print("通知、服务、指南、来源、快捷提问和拒答续问通过")
-    for text in "图书馆周六开门吗 缓考申请 奖学金怎么拿 宿舍报修 校园卡补办 选课时间 查成绩 我的学籍状态 今天天气 写诗".split():
-        assert ask(text,history=history)["status"]=="拒答",text
-    print("越界拒答 10/10")
+    for text in "图书馆周六开门吗 缓考申请 奖学金怎么拿 宿舍报修 校园卡补办 选课时间 学校几点开门".split():
+        prompt=ask(text,history=history)
+        assert prompt["needs_college"] and "哪个学院" in prompt["answer"],text
+    for name,info in server.CONTACTS.items():
+        assert info in ask(name,history=prompt["history"])["answer"],name
+    assert "0756-7626277" in ask("我是计算机学院的，缓考怎么办")["answer"]
+    assert "0756-7626205" in ask("创新创业学院")["answer"]
+    for text in ["查成绩","我的学籍状态"]:
+        assert ask(text,history=history)["status"]=="拒答"
+    assert ask("写诗")["status"]=="暂不可用"
+    print("学院追问、17 个学院咨询、隐私拒答及模型离线降级通过")
     assert ask("在读证")["status"]=="请选择事项"
     for text in ["那要带照片吗","能用电子学生证吗"]:
         follow=ask(text,history=history)
@@ -79,6 +87,13 @@ def exercise(c,model):
     assert not calls
     os.environ["ZST_LLM"]="1"
     assert ask("查成绩")["status"]=="拒答" and not calls
+    with patch.object(server.review,"general_answer",return_value=("general","列表可以修改。")) as general:
+        assert ask("Python列表在哪里创建",history=history)["status"]=="通用回答"
+        assert ask("申请缓考")["needs_college"]
+        assert ask("帮我查成绩")["status"]=="拒答"
+        general.assert_called_once_with("Python列表在哪里创建")
+    with patch.object(server.review,"general_answer",return_value=("general","珠科教务处在虚构窗口")):
+        assert "虚构窗口" not in ask("随便说点什么")["answer"]
     good=ask("在读证明在哪办")
     assert good["model"]=="审核通过",(good,len(calls))
     model.corrupt=True
