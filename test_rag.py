@@ -33,9 +33,12 @@ def exercise(c):
         print("OCR",parsed["text"],flush=True)
         assert "在读证明" in parsed["text"] and parsed["ocr_pages"]==[1]
     g=c.get("/admin/guide").json()["body"]
+    names=[m["name"] for m in g["materials"].values()]
+    material_sentence="学生需提供"+"、".join(reversed(names))+"。"
+    assert not server.matches_materials(server.Guide(**g),"、".join(names[:-1]))
     for number,room in enumerate(["示例楼一层","示例楼二层"],1):
         sentence="在读证明办理地点为"+room+"。"
-        text="教务处在读证明办理指南\n"+sentence+"\n学生需携带学生证。"
+        text="教务处在读证明办理指南\n"+sentence+"\n"+material_sentence
         url,parsed=upload("guide.txt",text.encode())
         indexed=call(url+"/index",text=parsed["text"],confirmed=True)
         print(indexed,flush=True)
@@ -48,7 +51,7 @@ def exercise(c):
             semantic=c.get(url+"/search",params={"q":"去哪里办手续"}).json()[0]
             assert semantic["keyword_rank"] is None and semantic["passage"]==sentence
             print("semantic-only",semantic["passage"])
-        g["source"].update(document_id=indexed["id"],quote=sentence,evidence={"地点":sentence,"材料":"学生需携带学生证。"})
+        g["source"].update(document_id=indexed["id"],quote=sentence,evidence={"地点":sentence,"材料":material_sentence})
         g["location"]=room
         wrong=deepcopy(g)
         wrong["location"]="虚构窗口"

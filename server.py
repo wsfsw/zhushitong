@@ -104,6 +104,20 @@ def facts(g):
             "地点": g.location, "时间": g.hours, "流程": " → ".join(g.steps), **g.answers}
 
 
+def matches_materials(guide, quote):
+    # Match one contiguous list. Never combine isolated mentions across sentences.
+    names = sorted(m.name for m in guide.materials.values())
+    if not names:
+        return False
+    alternatives = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    entries = re.findall(alternatives, quote)
+    for start in range(len(entries) - len(names) + 1):
+        window = entries[start:start + len(names)]
+        if sorted(window) == names and "、".join(window) in quote:
+            return True
+    return False
+
+
 def grams(text):
     return sorted({text[i:i+2] for i in range(len(text)-1)})
 
@@ -121,7 +135,10 @@ def publish(db, scope, base, guide):
             if not source.evidence or source.evidence.keys()-facts(guide).keys():
                 raise HTTPException(422,"请按指南字段填写 source.evidence 原文摘录")
             for field,quote in source.evidence.items():
-                if facts(guide)[field] not in quote:
+                if field == "材料":
+                    if not matches_materials(guide, quote):
+                        raise HTTPException(422, "材料清单与原文摘录不一致")
+                elif facts(guide)[field] not in quote:
                     raise HTTPException(422,field+"的字段值须在对应摘录中逐字出现")
         updated, start, end = period(guide)
         if (guide.conflict or updated > now().date() or not start <= now().date() <= end
@@ -319,16 +336,31 @@ def services(school:str=""):
     return dict(categories=categories,hot=hot(school)["items"])
 
 
+def campus_events():
+    if not app.state.demo:
+        return []
+    # Fixed demonstration dates, never rescheduled when a student refreshes.
+    events = [
+        ("marathon","校园马拉松","2026-12-16","09:00","田径场","体育部"),
+        ("ai-lecture","AI 前沿讲座：大模型与教育","2026-12-16","14:30","教学楼 B301","计算机学院"),
+        ("club-fair","社团招新集市","2026-12-17","全天","学生活动中心","校团委"),
+        ("career","生涯讲座","2026-12-18","15:00","教学楼","就业指导中心"),
+        ("volunteer","志愿者培训","2026-12-19","16:00","学生活动中心","校团委"),
+    ]
+    return [dict(id=id,title=title,date=day,time=time,place=place,department=dept,demo=True)
+            for id,title,day,time,place,dept in events]
+
+
 def announcements():
     if not app.state.demo:
         return []
     entries=[
         ("proof","在读证明办理提示","教务","请在教务分类中打开在读证明办理指南，出发前核对材料及窗口时间。"),
-        ("venue","活动场地调整","活动","读书会场地调整至示例活动中心，请在日程中查看活动时间。"),
+        ("venue","活动场地调整","活动","社团招新集市场地调整至学生活动中心，请在日程中查看活动时间。"),
         ("library","图书馆开放安排","图书馆","请在到馆前查阅图书馆发布的开放时间公告。"),
         ("courses","选课时间提醒","教务","请登录教务系统查看个人选课批次与时间。")]
     return [dict(id=code,title=title,category=category,body=body,department="模拟校务中心",
-                 date=now().date(),demo=True,attachments=[],url=None,guide_id=GUIDE_ID if code=="proof" else None)
+                 date=date(2026,12,15),demo=True,attachments=[],url=None,guide_id=GUIDE_ID if code=="proof" else None)
             for code,title,category,body in entries]
 
 
@@ -352,11 +384,7 @@ def home(x_session:str=Header(default="")):
     owner=features.token_owner(app.state.db,x_session) if x_session else None
     agenda=features.agenda(app.state.db,owner,app.state.demo)
     todos=agenda["items"]
-    activities, notices = [], []
-    if app.state.demo:
-        activities = [dict(id=f"activity-{hour}",title=name,time=f"{hour:02}:00",place="示例活动中心") for hour,name in
-                      zip([9,11,14,16,19],["读书会","生涯讲座","社团交流","志愿培训","校园音乐会"])]
-        notices = notice_list()
+    activities, notices = campus_events(), notice_list()
     return dict(demo=app.state.demo,greeting=greeting+("，陈同学" if app.state.demo else "，同学"),
                 weather="多云 22°" if app.state.demo else None,activities=activities,todos=todos,notices=notices,
                 pending_count=agenda["pending"],todo_count=agenda["total"],activity_count=len(activities),
@@ -368,10 +396,25 @@ def home(x_session:str=Header(default="")):
 def search(q:str="",school:str=""):
     row,error = select(school)
     q=q.strip()
-    matched = row and q and any(q in s for s in [ITEM,*row["body"]["aliases"],*row["body"]["keywords"]])
-    return dict(groups=[dict(name="事项",total=1,items=[ITEM],
-                results=[dict(id=GUIDE_ID,guide_id=GUIDE_ID,title=ITEM,scope=row["scope"],version=row["revision"])])] if matched else [],
-                suggest=[] if matched else SUGGEST,ask=not bool(matched),selection=error)
+    groups = []
+    if row and q:
+        body = row["body"]
+        terms = [ITEM, *body["aliases"], *body["keywords"], body["department"], body["location"]]
+        if any(q in term or (len(term) >= 3 and term in q) for term in terms):
+            hit = dict(guide_id=GUIDE_ID,scope=row["scope"],version=row["revision"])
+            for label,code,title,meta in [
+                ("事项",GUIDE_ID,ITEM,body["department"]),
+                ("组织","department",body["department"],body["contact"]),
+                ("地点","location",body["location"],body["hours"]),
+            ]:
+                groups.append(dict(name=label,total=1,items=[title],
+                                   results=[dict(**hit,id=code,title=title,meta=meta)]))
+    events = [dict(id=e["id"],title=e["title"],meta=e["date"]+" · "+e["place"],activity=True)
+              for e in campus_events() if q and any(q.casefold() in e[k].casefold()
+                                                    for k in ("title","department","place"))]
+    if events:
+        groups.append(dict(name="活动",total=len(events),items=[e["title"] for e in events],results=events))
+    return dict(groups=groups,suggest=[] if groups else SUGGEST,ask=not groups,selection=error)
 
 
 class Checklist(Input):

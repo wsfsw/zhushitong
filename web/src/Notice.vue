@@ -1,11 +1,15 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { NOTICES } from './demoData.mjs'
+import { api } from './api.js'
 
 const props = defineProps({ noticeId: { type: String, default: '' } })
 const emit = defineEmits(['close', 'open', 'ask'])
-const notice = computed(() => NOTICES.find(item => item.id === props.noticeId) || null)
-const error = computed(() => notice.value ? '' : '通知不存在')
+const notice = ref(null)
+const error = ref('')
+api.request('/notices/' + encodeURIComponent(props.noticeId)).then(result => {
+  if (result.ok) notice.value = result.data
+  else error.value = result.error
+})
 const copyMessage = ref('')
 const expired = computed(() => {
   const date = Date.parse(`${notice.value?.date || ''}T00:00:00`)

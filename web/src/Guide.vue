@@ -1,9 +1,14 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { GUIDE as DEMO_GUIDE } from './demoData.mjs'
+import { api } from './api.js'
 
 const emit = defineEmits(['close', 'ask'])
-const guide = ref(DEMO_GUIDE)
+const guide = ref(null)
+const message = ref('加载中…')
+api.guide().then(({ data, error }) => {
+  if (data?.sections) guide.value = data
+  else message.value = error || data?.notice || data?.status || '暂无办理指南'
+})
 const copyMessage = ref('')
 const sourceSection = computed(() => guide.value?.sections.find(section => section.title === '信息来源'))
 
@@ -44,7 +49,8 @@ function materialList(section) {
       <span class="bar-space"></span>
     </header>
 
-    <template v-if="guide">
+    <p v-if="!guide" class="notice-banner">{{ message }}</p>
+    <template v-else>
       <section class="guide-head">
         <h1>{{ guide.item || '在读证明办理' }}</h1>
         <div class="guide-meta">

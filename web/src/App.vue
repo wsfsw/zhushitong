@@ -1,7 +1,10 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { showToast } from 'vant'
-import { HOME } from './demoData.mjs'
+import { api } from './api.js'
+import marathon from './assets/event-marathon.jpg'
+import lecture from './assets/event-lecture.jpg'
+import fair from './assets/event-fair.jpg'
 import Splash from './Splash.vue'
 import Guide from './Guide.vue'
 import Chat from './Chat.vue'
@@ -11,16 +14,44 @@ import Notice from './Notice.vue'
 
 const tab = ref('home')
 const page = ref('tabs')
-const home = HOME
+const home = ref({ activities: [], notices: [], todos: [], pending_count: 0, activity_count: 0 })
+const images = { marathon, 'ai-lecture': lecture, 'club-fair': fair }
+let revision = 0
+async function refresh() {
+  const current = ++revision
+  const result = await api.request('/home')
+  if (current !== revision) return
+  if (!result.ok) return showToast(result.error)
+  const data = result.data
+  for (const event of data.activities) {
+    event.image = images[event.id]
+    event.dateLabel = formatNoticeDate(event.date)
+  }
+  home.value = data
+}
+onMounted(() => {
+  refresh()
+  window.addEventListener('online', refresh)
+  window.addEventListener('focus', refresh)
+})
+onUnmounted(() => {
+  window.removeEventListener('online', refresh)
+  window.removeEventListener('focus', refresh)
+})
+watch(tab, name => {
+  if (name === 'home' || name === 'plan') refresh()
+})
 const splash = ref(true)
 const seed = ref('')
 const noticeId = ref('')
 const searchQuery = ref('')
 const planMode = ref('todo')
-const completedTodos = ref([])
+const pending = computed(() => home.value.todos.filter(t => !t.done))
+const completedTodos = computed(() => home.value.todos.filter(t => t.done).map(t => t.id))
+const saving = new Set()
 
 function openGuide(id) {
-  if (!id) return
+  if (!id) return showToast('该事项暂无办理指南')
   if (id === 'enrollment') page.value = 'guide'
 }
 
@@ -35,21 +66,35 @@ function openNotice(id) {
   page.value = 'notice'
 }
 
+function allowTab(name) {
+  if (name !== 'mine') return true
+  showProfileMessage()
+  return false
+}
+
 function navigateTab(item) {
   const name = item?.name
-  if (!name) return
+  if (!name || name === 'mine') return
   tab.value = name
   page.value = 'tabs'
 }
 
-function toggleTodo(id) {
-  completedTodos.value = completedTodos.value.includes(id)
-    ? completedTodos.value.filter(todoId => todoId !== id)
-    : [...completedTodos.value, id]
+async function toggleTodo(id) {
+  if (saving.has(id)) return
+  saving.add(id)
+  try {
+    const result = await api.request('/todos/' + encodeURIComponent(id), 'PATCH', {
+      done: !completedTodos.value.includes(id),
+    })
+    if (!result.ok) showToast(result.error)
+    await refresh()
+  } finally {
+    saving.delete(id)
+  }
 }
 
 function showProfileMessage() {
-  showToast('本地演示版，相关功能暂未开放')
+  showToast('个人功能暂未开放')
 }
 
 function formatNoticeDate(date) {
@@ -66,6 +111,7 @@ function formatNoticeDate(date) {
     <Search
       v-if="page === 'search'"
       v-model="searchQuery"
+      @activity="planMode = 'activity'; tab = 'plan'; page = 'tabs'"
       @close="page = 'tabs'"
       @open="openGuide"
       @ask="openChat"
@@ -77,7 +123,7 @@ function formatNoticeDate(date) {
     <main v-show="page === 'tabs' && tab !== 'agent' && tab !== 'service'" class="page">
       <section v-if="tab === 'home'" class="home">
           <header class="home-hero">
-            <button class="greeting" aria-label="打开我的" @click="tab = 'mine'">
+            <button class="greeting" aria-label="打开我的" @click="showProfileMessage">
               <span class="greeting-title">{{ home.greeting }}</span>
               <span class="greeting-sub">今天也是元气满满的一天！</span>
             </button>
@@ -94,7 +140,7 @@ function formatNoticeDate(date) {
           </button>
 
           <div class="summary-cards">
-            <button class="summary-card" @click="tab = 'plan'">
+            <button class="summary-card" @click="planMode = 'activity'; tab = 'plan'">
               <span class="summary-heading">今日活动 <span aria-hidden="true">›</span></span>
               <span class="summary-count">{{ home.activity_count }}<small> 项</small></span>
               <template v-if="home.activities.length">
@@ -106,10 +152,10 @@ function formatNoticeDate(date) {
               <span v-else class="summary-empty">近期暂无活动</span>
             </button>
             <section class="summary-card">
-              <button class="summary-heading" @click="tab = 'plan'">待办提醒 <span aria-hidden="true">›</span></button>
+              <button class="summary-heading" @click="planMode = 'todo'; tab = 'plan'">待办提醒 <span aria-hidden="true">›</span></button>
               <span class="summary-count">{{ home.pending_count }}<small> 项</small></span>
-              <template v-if="home.todos.length">
-                <button v-for="todo in home.todos.slice(0, 2)" :key="todo.id" class="summary-line todo-link" @click="openGuide(todo.guide_id)">
+              <template v-if="pending.length">
+                <button v-for="todo in pending.slice(0, 2)" :key="todo.id" class="summary-line todo-link" @click="openGuide(todo.guide_id)">
                   <span class="summary-task" :class="{ urgent: todo.urgent }">{{ todo.title }}</span>
                   <span class="summary-deadline">{{ todo.deadlineText || todo.deadline }}</span>
                 </button>
@@ -215,7 +261,7 @@ function formatNoticeDate(date) {
         </section>
     </main>
 
-    <van-tabbar v-if="page === 'tabs' || page === 'search'" v-model="tab" class="app-tabbar" active-color="#315da7" inactive-color="#8895aa" fixed @click-tab="navigateTab">
+    <van-tabbar :before-change="allowTab" v-if="page === 'tabs' || page === 'search'" v-model="tab" class="app-tabbar" active-color="#315da7" inactive-color="#8895aa" fixed @click-tab="navigateTab">
       <van-tabbar-item name="home" icon="wap-home-o">首页</van-tabbar-item>
       <van-tabbar-item name="service" icon="apps-o">服务</van-tabbar-item>
       <van-tabbar-item name="agent">

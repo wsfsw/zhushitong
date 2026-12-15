@@ -1,24 +1,34 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { searchLocal } from './demoData.mjs'
+import { api } from './api.js'
 import { showToast } from 'vant'
 
-const emit = defineEmits(['close', 'open', 'ask', 'update:modelValue'])
+const emit = defineEmits(['close', 'open', 'ask', 'update:modelValue', 'activity'])
 const props = defineProps({ modelValue: { type: String, default: '' } })
 const q = ref(props.modelValue)
-const data = ref(searchLocal(props.modelValue))
+const data = ref(null)
 const suggestions = ['在读证明怎么办', '缓考', '成绩单', '图书馆']
 
-watch(q, value => {
+watch(q, (value, _, cleanup) => {
   emit('update:modelValue', value)
-  data.value = searchLocal(value)
-})
+  data.value = null
+  if (!value.trim()) return
+  let stale = false
+  const timer = setTimeout(async () => {
+    const result = await api.request('/search?q=' + encodeURIComponent(value.trim()))
+    if (stale) return
+    if (!result.ok) return showToast(result.error)
+    data.value = result.data
+  }, 180)
+  cleanup(() => { stale = true; clearTimeout(timer) })
+}, { immediate: true })
 
 watch(() => props.modelValue, value => {
   if (value !== q.value) q.value = value
 })
 
 function openResult(item) {
+  if (item.activity) return emit('activity')
   if (item.guide_id) {
     emit('open', item.guide_id)
     return
@@ -44,7 +54,7 @@ function openResult(item) {
       <p v-if="!q.trim()" class="hint">输入“在”“开证明”试试</p>
       <template v-else>
         <div class="chips">
-          <button v-for="s in suggestions" :key="s" class="chip" @click="q = s">{{ s }}</button>
+          <button v-for="s in (data?.suggest?.length ? data.suggest : suggestions)" :key="s" class="chip" @click="q = s">{{ s }}</button>
         </div>
 
         <template v-if="data">

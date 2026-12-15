@@ -1,8 +1,6 @@
 <script setup>
 import { ref, nextTick, onMounted, onActivated, watch } from 'vue'
-import { createClient } from '../../client.mjs'
-
-const api = createClient(import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8766')
+import { api } from './api.js'
 
 const props = defineProps({
   quick: { type: Array, default: () => [] },

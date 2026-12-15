@@ -2,7 +2,7 @@
 
 [接口接入清单（Word）](docs/珠事通-接口接入清单（PRD适配版）.docx) · [OpenAPI 规范](openapi.json)
 
-当前版本提供 40 个接口和独立请求模块。学生端静态演示位于 [web/](./web/)，使用内置虚构资料，不请求后端接口，也不保存个人会话或清单。正式通知维护、通用事项列表与活动详情仍待接入。
+学生端 [web/](./web/) 通过 client.mjs 接入 FastAPI。匿名会话用于待办同步，个人中心暂未开放。演示模式的活动、通知和天气为示例，正式模式没有数据时显示空列表。
 
 本期仅开放教务事项“在读证明办理”。演示数据均为虚构。服务使用 FastAPI、单进程 Node PGlite 和 pgvector。server.py 是新版入口。
 
@@ -19,9 +19,9 @@ python -X utf8 server.py
 
 浏览器打开 http://127.0.0.1:8766/docs 使用 Swagger 调试。离线时可直接访问 /openapi.json 和业务接口。Swagger 界面需要外部静态资源。按 Ctrl+C 停止。单个数据目录只启动一个服务。
 
-## 后端 API 联调（不用于静态演示端）
+## 后端 API 联调
 
-以下接口供后续业务接入和联调使用；`web/` 演示端不调用这些接口。
+首页、服务、搜索、通知、指南、待办和智能问答共用一个客户端。
 
 - GET /home 提供同源的活动、待办、通知、快捷问题和分类。日程可复用活动列表。
 - GET /search?q=在 可查事项。GET /guide 返回四段指南及来源。多学院时传 school 选择适用范围。
@@ -65,10 +65,10 @@ POST /admin/rollback/{version} 重新发布仍有效的历史版本。POST /admi
 默认走模板。服务进程中设置 ZST_LLM=1、DEEPSEEK_MODEL 为账户可调用的模型标识、DEEPSEEK_API_KEY 为密钥，再重启服务。DEEPSEEK_BASE_URL 默认 https://api.deepseek.com，程序追加 /chat/completions。密钥仅通过运行环境注入。模型收到归一化意图与限定字段，返回 JSON 后校验来源、学院、版本和字段值。正文四段由本地记录构建。正式启用前使用真实指南抽查至少 10 条。
 
 ### 学生端聊天接入
-
+先启动后端，再在 web 目录启动前端。开发和预览默认通过同源 /api 代理到本机 8766 端口。可用 ZST_API_TARGET 修改代理目标。
 `web/` 中的聊天页通过 `client.mjs` 请求后端 `/ask`，后端不可用时会显示连接错误，不会静默切回本地模拟回答。默认 API 地址为 `http://127.0.0.1:8766`。本机联调时先按上文启动后端，再在 `web/` 目录启动前端：
 
-```powershell
+npm ci
 $env:VITE_API_BASE_URL = 'http://127.0.0.1:8766'
 npm run dev
 ```
@@ -106,7 +106,7 @@ GET /notices 与 GET /notices/{notice_id} 提供通知摘要与正文。GET /ser
 
 
 ## PRD 接口适配
-运行 python -X utf8 test_adapter.py 可在独立内存库中测试请求模块。此适配器供后续业务联调使用，不属于 `web/` 的离线静态演示端。开发服务默认允许 localhost 和 127.0.0.1 的 5173、4173 端口。其他来源用 ZST_ORIGINS 设置，以逗号分隔。模块随服务通过 /client.mjs 提供，也可将其放进前端项目。
+运行 python -X utf8 test_adapter.py 可在独立内存库中测试请求模块。开发服务默认允许 localhost 和 127.0.0.1 的 5173、4173 端口。其他来源用 ZST_ORIGINS 设置，以逗号分隔。模块随服务通过 /client.mjs 提供，也可将其放进前端项目。
 
 ```js
 import {createClient} from './client.mjs'

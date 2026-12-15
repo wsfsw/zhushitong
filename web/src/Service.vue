@@ -1,10 +1,16 @@
 <script setup>
-import { CATEGORIES, HOT_ITEMS } from './demoData.mjs'
+import { api } from './api.js'
+import { ref } from 'vue'
 import { showToast } from 'vant'
 
 const emit = defineEmits(['open', 'close'])
-const cats = CATEGORIES
-const hot = HOT_ITEMS
+const cats = ref([])
+const hot = ref([])
+api.request('/services').then(({ ok, data, error }) => {
+  if (!ok) return showToast(error)
+  cats.value = data.categories
+  hot.value = data.hot.map(item => ({ ...item, available: true, tag: '高频' }))
+})
 
 function openCategory(category) {
   if (!category.enabled) {
